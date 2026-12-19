@@ -38,7 +38,13 @@ if (WIN) {
   process.env.UV_PYTHON_INSTALL_DIR ??= join(tools, 'uv-python');
   process.env.UV_SYSTEM_CERTS ??= '1'; process.env.UV_NATIVE_TLS ??= '1';      // the newer and the older name of the same setting
 }
-const run = (command, args) => { if (spawnSync(command, args, {stdio: 'inherit', shell: WIN && command === 'npx'}).status !== 0) throw Error(`${command} ${args[0]} failed`); };
+// npx is a .cmd on Windows and needs a shell, which joins the arguments unquoted: quote any with a space (a user folder
+// such as "C:\Users\First Last") so it reaches npx whole.
+const shellQuote = arg => /[\s"]/.test(arg) ? `"${arg.replace(/"/g, '\\"')}"` : arg;
+const run = (command, args) => {
+  const shell = WIN && command === 'npx';
+  if (spawnSync(command, shell ? args.map(shellQuote) : args, {stdio: 'inherit', shell}).status !== 0) throw Error(`${command} ${args[0]} failed`);
+};
 const has = command => spawnSync(WIN ? 'where' : 'which', [command]).status === 0;
 const sha256 = async file => { const hash = createHash('sha256'); await pipeline(createReadStream(file), hash); return hash.digest('hex'); };
 
