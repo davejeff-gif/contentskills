@@ -6,6 +6,13 @@ export interface ToolContext {
   api: ApiClient<ApiSpec>;
   /** Address of the web app, for links the user is sent to. */
   webUrl: string;
+  /** How long a tool that waits for the user waits in one call, when not its own time. Tests shorten it. */
+  watchMs?: number;
+  /**
+   * Opens a page in the browser of the computer this server runs on. Only there when the person sits at that
+   * computer: a caller from another computer must not be able to open windows on it.
+   */
+  show?: (link: string) => void;
 }
 
 /** Thrown by a tool to tell the model what went wrong, in words it can act on. */

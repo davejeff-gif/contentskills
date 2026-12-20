@@ -9,13 +9,14 @@ Writes qa.json (the report) and qa.png (a contact sheet: face box green, caption
 app safe zone grey) next to the video. Exit code 0 = PASS (warnings allowed), 1 = FAIL. Every problem has a `fix`.
 The checks and the loop around them are described in skills/quality-check/SKILL.md.
 """
-import argparse, difflib, json, os, re, subprocess, sys
+import argparse, difflib, json, os, re, subprocess, sys, unicodedata
 from pathlib import Path
 import cv2
 import numpy as np
 
 ROOT = str(Path(__file__).resolve().parents[1])
 WARN, FAIL = 'WARN', 'FAIL'
+BLIP = 0.3      # seconds: shorter than this, a face under the app's top bar is a blip, not a fault (pipeline/timeline.js faceHighProblems uses the same)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from settings import settings, safe_zone
 # The app safe zone (library/_shared/safe-zone.json, the same numbers library/_shared/placement.js uses), 1080x1920.
@@ -178,8 +179,8 @@ def check_layout(layout, issues, info):
         fb = face_box(face) if face else None
         if fb and occ and occ.covered(t, fb) > .25: cover.append(t)
         if fb and fb[1] < z['top'] - tol: high.append(t)
-        # a headline-size word drawn by a graphic across the face (user: big words never on the face)
-        if fb and any(len(x) > 3 and x[3] and x[2] >= 60 * sy and overlap(x[3], fb) > .2 * max(1, area(x[3])) for x in fr.get('texts', [])): on_text.append(t)        # the face (with forehead) under the app's top bar / search field
+        # a headline-size word drawn by a graphic across the face (user: big words never on the face); one behind the person is hidden by them, not on them
+        if fb and any(len(x) > 3 and x[3] and not any(x[4:]) and x[2] >= 60 * sy and overlap(x[3], fb) > .2 * max(1, area(x[3])) for x in fr.get('texts', [])): on_text.append(t)        # the face (with forehead) under the app's top bar / search field
         if not cap: continue
         if fb:
             c = overlap(cap, fb) / max(1, area(fb))
@@ -198,7 +199,10 @@ def check_layout(layout, issues, info):
                                     fix='no clear spot inside the safe zone (in a footage video the caption went below it to stay off the face; in a shot video check "captionPlacement"). Make room: end or shrink the graphic above the head then, lower that moment\'s zoom (the face fills the frame), or put the clip in a "top"/"card" layout'))
     if clash: issues.append(dict(check='captions-collide', level=FAIL, msg='captions run into a graphic at ' + fmt(ranges(clash)), at=clash[0],
                                  fix='no clear spot for the caption: end the graphic sooner, start it after the phrase, give it a smaller "region", or hide captions for that span (captionTrack "hide")'))
-    if high: issues.append(dict(check='face-top-bar', level=FAIL, msg='the face is under the app\'s top bar (above y ' + str(SAFE['top']) + ') at ' + fmt(ranges(high)), at=high[0],
+    # A head that rises under the bar for less than BLIP seconds (leaning in, a nod) is not seen as a fault; the user's ruling.
+    frame = 1 / layout.get('fps', 30)
+    long_high = [s for s in ranges(high) if s[1] - s[0] + frame >= BLIP]
+    if long_high: issues.append(dict(check='face-top-bar', level=FAIL, msg='the face is under the app\'s top bar (above y ' + str(SAFE['top']) + ') at ' + fmt(long_high), at=long_high[0][0],
                                 fix='the user never wants the face at the very top: start the clip\'s window lower (layout "y" so the face with forehead stays below y 220, e.g. y 300+ for a small window), lower "face" (fy) in a full layout, or lower that moment\'s zoom'))
     # words drawn by graphics (cutaways too: the app's bars sit over everything) outside the app safe zone are hidden
     # under its search field, caption or buttons. Big words there fail; small print warns .
@@ -234,14 +238,15 @@ def check_layout(layout, issues, info):
 
 
 # ---------- captions against the words ----------
-FILLERS = {'um', 'uh', 'uhm', 'erm', 'er', 'ah', 'hmm', 'mm', 'mhm', 'okay', 'ok'}
+FILLERS = {'um', 'uh', 'uhm', 'erm', 'er', 'ah', 'hmm', 'mm', 'mhm', 'okay', 'ok', 'εε', 'εεε', 'εμ', 'εμμ', 'μμ', 'μμμ', 'χμ'}   # Greek hesitations too: the cut takes them out
 # A number can be said one way and written another ("eight" in the caption, "8" from the listener): compare them as the same word.
 NUMBER_WORDS = {w: str(i) for i, w in enumerate('zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty'.split())}
 NUMBER_WORDS.update(thirty='30', forty='40', fifty='50', sixty='60', seventy='70', eighty='80', ninety='90', hundred='100', thousand='1000')
 
 
 def norm(w):
-    w = re.sub(r"[^a-z0-9']", '', w.lower()).strip("'")
+    w = unicodedata.normalize('NFC', w).lower()
+    w = ''.join(ch for ch in w if ch == "'" or ch.isalnum() or unicodedata.category(ch).startswith('M')).strip("'")
     return NUMBER_WORDS.get(w, w)
 def tokens(text): return [x for x in (norm(w) for w in text.split()) if x]
 def similar(a, b): return a == b or (min(len(a), len(b)) >= 4 and difflib.SequenceMatcher(None, a, b).ratio() >= .8)
@@ -277,19 +282,39 @@ def check_sync(lay, issues, info):
                               fix='the words end earlier than the caption: re-transcribe, or add a captionBreaks entry at the next word'))
 
 
+def heard_language(folder):
+    """The speech language of the video being checked, as the transcriber names it (pipeline/languages.json):
+    the storyboard's "language", else CONTENTSKILLS_LANGUAGE, else the user's me.language, else English."""
+    try: table = json.load(open(os.path.join(ROOT, 'pipeline/languages.json'), encoding='utf-8'))
+    except OSError: table = {}
+    sb_lang = None
+    try:
+        raw = json.load(open(os.path.join(os.path.dirname(folder), 'storyboard.json'), encoding='utf-8')).get('language')
+        if isinstance(raw, str) and raw.strip(): sb_lang = raw.strip()
+    except (OSError, ValueError, AttributeError): pass
+    code = sb_lang or os.environ.get('CONTENTSKILLS_LANGUAGE') or settings().get('me', {}).get('language') or 'en-US'
+    return table.get(code, {}).get('whisper') or code.split('-')[0]
+
+
 def transcribe(video, folder):
     """What is actually heard in the finished video (local faster-whisper, cached in out/heard.json). None if the transcriber is not installed."""
     cache, stamp_file = os.path.join(folder, 'heard.json'), os.path.join(folder, 'heard-audio.txt')
-    if os.path.isfile(cache) and os.path.getmtime(cache) >= os.path.getmtime(video): return json.load(open(cache))['words']
+    language = heard_language(folder)
+    # what was heard holds while the video is unchanged and it was heard in this language (the stamp ends with the language;
+    # older stamps written before language support have no space and were always heard as English)
+    raw_stamp = open(stamp_file).read().strip() if os.path.isfile(stamp_file) else ''
+    heard_in = raw_stamp.rsplit(' ', 1)[1] if ' ' in raw_stamp else 'en'
+    if os.path.isfile(cache) and os.path.getmtime(cache) >= os.path.getmtime(video) and heard_in == language: return json.load(open(cache))['words']
     # a re-make that changed only the picture keeps the very same sound: what was heard last time still holds
     # (a fingerprint of the decoded audio, a second or two, against a minute or more of listening again)
     r = run('ffmpeg', '-v', 'error', '-i', video, '-map', '0:a:0', '-f', 'md5', '-')
-    audio = r.stdout.strip() if r.returncode == 0 else None
-    if audio and os.path.isfile(cache) and os.path.isfile(stamp_file) and open(stamp_file).read().strip() == audio:
+    md5 = r.stdout.strip() if r.returncode == 0 else None
+    audio = (md5 + ' ' + language) if md5 else None      # the language is part of the fingerprint: the same sound heard as another language is a new listen
+    if audio and os.path.isfile(cache) and os.path.isfile(stamp_file) and (raw_stamp == audio or (language == 'en' and raw_stamp == md5)):
         os.utime(cache); return json.load(open(cache))['words']
     py = os.path.join(ROOT, '.tools/venv-transcribe', 'Scripts/python.exe' if os.name == 'nt' else 'bin/python')
     if not os.path.isfile(py): return None
-    r = subprocess.run([py, os.path.join(ROOT, 'pipeline/transcribe.py'), video, cache, os.path.join(ROOT, '.tools/transcribe-models'), '--clean'], capture_output=True, text=True)
+    r = subprocess.run([py, os.path.join(ROOT, 'pipeline/transcribe.py'), video, cache, os.path.join(ROOT, '.tools/transcribe-models'), '--clean', '--language', language], capture_output=True, text=True)
     if r.returncode != 0 or not os.path.isfile(cache): return None
     if audio: open(stamp_file, 'w').write(audio + '\n')
     return json.load(open(cache))['words']
@@ -407,7 +432,7 @@ def check_readability(lay, issues, video=None, p=None):
     big = {}
     for f in lay['frames']:
         for label, text, h, *_ in f.get('texts', []):
-            if len(re.sub(r'[^A-Za-z0-9]', '', text)) < 8: continue
+            if sum(1 for ch in unicodedata.normalize('NFC', text) if ch.isalnum()) < 8: continue
             k = (label, text)
             if k not in big or h > big[k][1]: big[k] = (f['t'], h)
     by = {}
@@ -457,6 +482,7 @@ def main():
     cli.add_argument('--json', action='store_true'); cli.add_argument('--no-sheet', action='store_true')
     cli.add_argument('--distinct-findings-exit', action='store_true', help=argparse.SUPPRESS)
     cli.add_argument('--preview', action='store_true', help='check out/layout-preview.json (written by npm run qa <name> --preview) instead of a finished video')
+    cli.add_argument('--scenes', help='with --preview: check only these sections of the storyboard ("scene-2,scene-3"), each on its own, into out/scene-check.json')
     args = cli.parse_args()
     findings_exit = 3 if args.distinct_findings_exit else 1
     folder = os.path.join(ROOT, 'projects', args.target, 'out') if not args.target.endswith('.mp4') else os.path.dirname(os.path.abspath(args.target))
@@ -464,7 +490,9 @@ def main():
     if args.preview:            # before the make: placement, captions against the words, text size, contrast where the caption has its own box or outline
         lp = os.path.join(folder, 'layout-preview.json')
         if not os.path.isfile(lp): sys.exit(f'No preview yet. Run: npm run qa {args.target} --preview')
-        lay = json.load(open(lp)); lay['captions_on_graphics'] = captions_on_graphics(folder); info = {'preview': True, 'duration': round(lay['frames'][-1]['t'], 2) if lay['frames'] else 0}
+        lay = json.load(open(lp)); lay['captions_on_graphics'] = captions_on_graphics(folder)
+        if args.scenes: return check_scenes(lay, folder, args.scenes.split(','), findings_exit)
+        info = {'preview': True, 'duration': round(lay['frames'][-1]['t'], 2) if lay['frames'] else 0}
         check_layout(lay, issues, info); check_sync(lay, issues, info); check_readability(lay, issues)
         report(issues, info, os.path.join(folder, 'qa-preview.json'), args.json, f"preview of {args.target}, {info['duration']} s (audio, picture and words heard are checked on the finished video)", findings_exit=findings_exit)
         return
@@ -481,6 +509,20 @@ def main():
                              fix='make the video with npm run make (it writes out/layout.json); otherwise look at the sheet yourself'))
     sheet_path = None if args.no_sheet else sheet(video, p, lay, issues, os.path.join(folder, 'qa.png'))
     report(issues, info, os.path.join(folder, 'qa.json'), args.json, f"{info['size']}, {info['fps']} fps, {info['duration']} s" + (f", {info['lufs']:.1f} LUFS" if 'lufs' in info else ''), sheet_path, findings_exit=findings_exit)
+
+
+def check_scenes(lay, folder, ids, findings_exit):
+    """The preview check of some scenes, each on its own: {"scene-2": [{check, level, msg, fix, at}]}, [] for one with nothing to fix."""
+    sections = {s['id']: s for s in json.load(open(os.path.join(os.path.dirname(folder), 'storyboard.json'))).get('sections') or []}; found = {}
+    for name in ids:
+        s = sections.get(name)
+        if not s: continue
+        issues, part = [], {**lay, 'frames': [f for f in lay['frames'] if s['start'] <= f['t'] < s['end']]}
+        check_layout(part, issues, {}); check_sync(part, issues, {}); check_readability(part, issues)
+        found[name] = issues
+        print(f"{name}: " + ('nothing to fix' if not issues else '; '.join(f"{i['level']} {i['check']}: {i['msg']}" for i in issues)))
+    json.dump(found, open(os.path.join(folder, 'scene-check.json'), 'w'), indent=1)
+    sys.exit(findings_exit if any(i['level'] == FAIL for issues in found.values() for i in issues) else 0)
 
 
 def report(issues, info, path, as_json, headline, sheet_path=None, *, findings_exit=1):

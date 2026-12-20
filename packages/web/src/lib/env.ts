@@ -5,12 +5,19 @@ function required(name: string, value: string | undefined): string {
 }
 
 export const env = {
-  /**
-   * Set when the whole service runs on the user's own computer (npm start): there are no accounts, and this
-   * token is this install's one user. Empty on a hosted service, where people sign in.
-   */
+  get localMode() {
+    return process.env.NEXT_PUBLIC_LOCAL_MODE === 'true';
+  },
+  /** A local install's token is intentionally browser-visible only in explicit local mode. */
   get localToken() {
-    return process.env.NEXT_PUBLIC_LOCAL_TOKEN ?? '';
+    return this.localMode ? process.env.NEXT_PUBLIC_LOCAL_TOKEN ?? '' : '';
+  },
+  get remoteAccess() {
+    return process.env.NEXT_PUBLIC_REMOTE_ACCESS === 'true';
+  },
+  /** On npm start with CONTENTSKILLS_AGENT set: the agent's name ("Claude Code"). Requests are sent to it, not copied. */
+  get localAgent() {
+    return process.env.NEXT_PUBLIC_LOCAL_AGENT ?? '';
   },
   get apiUrl() {
     return required('NEXT_PUBLIC_API_URL', process.env.NEXT_PUBLIC_API_URL);
@@ -22,6 +29,10 @@ export const env = {
   /** Where "Create an account" on the sign-in page sends people instead of our own sign-up form. Empty: they sign up here. */
   get signUpUrl() {
     return process.env.NEXT_PUBLIC_SIGN_UP_URL ?? '';
+  },
+  /** A video creator this one replaces, linked from the sidebar. Empty: no link. */
+  get oldVideoCreatorUrl() {
+    return process.env.NEXT_PUBLIC_OLD_VIDEO_CREATOR_URL ?? '';
   },
   /**
    * How people sign in: 'password' (email and password, the default) or 'code' (a one-time code sent by email, for a

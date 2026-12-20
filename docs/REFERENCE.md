@@ -50,9 +50,28 @@ which the rough draft fills in.
   piece, caption style and effect exists and return `problems` (what to fix) or `runningOrder`. There is no separate
   check job. Pass `expectedRevision` from `contentskills_get_project` so a change the user made meanwhile is not overwritten.
 - Job kind `qa` checks the finished video; `qa` with `"preview": true` checks before it is made. See **Quality checks** below.
+- **Language.** `"language"` (a locale code: `"en-US"`, `"pt-BR"`, `"es-MX"`, …) at the top of a storyboard says what the
+  video is written and spoken in: narration, titles, captions and on-screen text are all in it. Without it the video uses
+  the user's own language (`me.language` in settings, set on the Settings page), and without that, `"en-US"`. Known
+  languages and their Whisper codes live in `pipeline/languages.json`; the check refuses a malformed code, and so does
+  every step that hears speech, before it loads a model. Speech transcription (`cut`, `footage`, `transcribe`, recorded
+  `voice`) and the listening check in `qa` all read the storyboard's `"language"` first (falling back to
+  `CONTENTSKILLS_LANGUAGE`, `me.language`, then `"en-US"`), using `small.en` for English and the pinned, SHA-256-verified
+  multilingual `Systran/faster-whisper-small` model (~484 MB, downloaded once on first non-English transcription into
+  `.tools/transcribe-models`) for other languages. A language whose row names a `"transcriber"` is heard by that model
+  instead: Greek (`"el-GR"`) by the pinned, verified `Systran/faster-whisper-large-v3` (about 3 GB, downloaded once, and
+  several times slower than `small` on the CPU), with a Greek prompt that keeps hesitations, which the cut then takes out. The first draft of a clip (`draft`, before there is a storyboard to
+  say otherwise) is heard in `me.language`: English with the draft's own fast model as before, any other language with
+  the multilingual one, and the cut leaves that language's words alone ("um" is cut from English, kept in Portuguese).
 - Job kind `voice` (no other inputs) narrates each shot into `voice/`, with
   word timings. Until then, timing is estimated from the word count. Only shots whose line
-  changed are re-narrated. The built-in Kokoro voice (`"provider": "kokoro"`) is free. `"provider": "elevenlabs"` is a
+  changed are re-narrated. The built-in Kokoro voice (`"provider": "kokoro"`, offline, free) follows the video's
+  `"language"`: `"en-US"` keeps the existing `kokoro-v1.1-zh` model (`af_maple`) with exact model timings, and
+  `"en-GB"`, `"pt-BR"`, `"es-ES"`, `"es-MX"`, `"fr-FR"` and `"it-IT"` use `kokoro-v1.0` installed beside it on request
+  (`npm run setup -- --multilingual`, or automatically during `npm run setup` when `me.language` uses `v1.0`).
+  Note that `kokoro-v1.0` currently writes `"timing": "spread"` (word timings distributed proportionally by character
+  length rather than per-word model timestamps), so highlighted caption words can drift slightly on longer lines.
+  Languages without an offline Kokoro row in `pipeline/languages.json` need `"recorded"` or `"elevenlabs"`. `"provider": "elevenlabs"` is a
   paid voice billed to the user's own ElevenLabs key: the job is refused until they have added it under "Connect and
   settings" (`/settings`) in the web app. It works on shot storyboards only; a talking-head video brings its own voice.
 - Job kind `voice` with `"recording": "voice/<file>"` narrates the video with the user's recording. Upload it first
@@ -149,7 +168,13 @@ small mushroom presenter talking along at the bottom.
    `voice/voice.json`, which the voice job writes; `contentskills_list_files {name, prefix: "voice/"}` links it): a stamp, a tile, a tick. `"lead": 0` makes each cut land on the first word; `"emphasis"` marks
    the caption words; `"camera"` adds a slow push and a kick on stressed words; `"sounds"` puts an effect on each beat.
 5. **Extras.** A music bed goes under the voice with `"music": {"name": "<id>"}` once the user has added one of their own (none ship): `contentskills_add_music`, or "Connect and settings" in the web app. `"presenter": {"name": "mushroom", …}` is the
-   character: its mouth follows the narration, and `room` scales the graphics so they sit above it. The hook's wall of
+   character: its mouth follows the narration, and `room` scales the graphics so they sit above it; on a light background
+   give it `"shadow": 0.16` (default 0.45). Give it `acts` and
+   it acts with its whole body, timed to the words: `"acts": [{"at": 0.1, "do": "wave"}, {"at": 2.6, "do": "point", "to": [845, 1200]},
+   {"at": 4, "do": "cheer"}]`, where `at` is the second the gesture lands and `to` the place in the frame it aims at
+   (`point`, `press`, `look`). The others are `talk`, `idle`, `cheer`, `shrug`, `search`, `count` (`n`), `ouch`, `clap`, `relax`,
+   `phone`, `thumbs`, `present` and `you`. `"spots": [{"at": 3, "x": 560, "walk": 0.8}]` makes it walk there, or leap
+   without `walk`. Pick the gesture that shows what is being said, and let it touch or point at the graphic. The hook's wall of
    clips is made from the user's own videos (in the example by a local `make-clips.sh`; here, upload the clips to `assets/`).
 6. **Audition and check.** Save the storyboard (the check runs), then job kind `stills`: one image per shot, candidates side by side.
 7. **Project page, approval, make.** The user watches the storyboard on `/projects/<name>`, leaves a note
@@ -296,7 +321,9 @@ Each entry holds until the next one:
   long settle — the default), `smooth`, `linear` or `back` (a small overshoot).
 - `backdrop` is what shows around the window: `"blur"` (a blurred, enlarged, dimmed copy of the clip — the default) or a
   `"#rrggbb"` colour. Graphics sit on it like on footage; an overlay with `"behind": true` is drawn under the window instead.
-- `props.locate` (what face-following pieces use) reports the face where it ends up after zooms and layouts.
+- `props.locate` (what face-following pieces use) reports the face where it ends up after zooms and layouts. It takes the
+  video's time: a piece asks `props.locate(props.origin + t)`, where `props.origin` is the video's time at the piece's own
+  0. `props.at` is never overwritten: it stays the piece's own (a delay before it animates).
 - The draft player and the combiner both place the picture with `panesAt()` in the pipeline's `timeline.js`, so they agree.
   Storyboards without `"layouts"` are composited exactly as before.
 
@@ -570,6 +597,29 @@ The transcript is reused when the finished audio is identical (a fingerprint of 
 `out/heard-audio.txt`), so a picture-only note does not listen to the whole video again. The format, loudness and
 black/frozen-picture checks still run over the whole file (seconds). Measuring happens in the worker's browser; the checks are the pipeline's own.
 
+## Thumbnail frames
+
+After the video is made, job kind `thumbnails` (optional `"count"`, 4 to 24, default 12) shortlists its best frames for
+a thumbnail; it needs no approval and takes seconds. It reads `out/cut.mp4` and writes `out/thumbnails/`: `sheet.jpg`,
+a contact sheet where every frame has its number and its time, the frames themselves at the video's full size as
+`01.jpg`, `02.jpg` … (number 7 is `07.jpg`), and `thumbnails.json` (per number: the time, the scores and a short
+reason). A second run replaces the first. On the pipeline itself: `node pipeline/thumbnails.mjs <project> [--count N]`.
+
+The shortlist is measured, the pick is not. Up to 240 moments spread over the whole video are scored from 0 to 1 on
+four things, and the best are kept, at least a second apart (further on a long video) and shared out between scenes,
+so one good scene cannot take every place:
+
+| Measured | Weight | What scores well |
+|---|---|---|
+| Sharp | 0.30 | Fine detail, against the sharpest frames of this video |
+| Steady | 0.30 | The picture hardly moves between the frames just before and after, so nothing is mid-motion or mid-transition |
+| Face | 0.25 | A face in the frame, more the larger it is (full marks from 5% of the picture) |
+| Light | 0.15 | Good contrast, with little of the picture crushed to black or blown out to white |
+
+A blank frame (near black, near white, one flat colour) is never offered. Which of the frames makes the best thumbnail
+(the expression, the text on it, what it promises) is a judgment: the agent looks at the sheet, says which numbers it
+would pick and why, and the user chooses. A short video gives fewer frames than asked for.
+
 
 ## Split-screen avatar videos (recipe)
 
@@ -684,6 +734,9 @@ names its theme (`"theme": "gta6"`).
 | `modern` | Fast editorial opener: near-black charcoal canvas around full-bleed vertical pictures, colour only from the footage; staggered strips, mosaics, slot reveals. The default. |
 | `gta6` | Comic-panel coastal sunset, inspired by GTA VI cover art: angled panels with pale gutters, pink-violet-orange skies, ink outlines, chunky gradient lettering. |
 | `minimal` | Quiet product-launch explainer: one hero object on near-black (or warm light grey), the caption is one line at the top revealed word by word (bold, italic-serif or blue-highlight emphasis), Apple-like cards, chips, gauges and ticking numbers. Full-frame `scenes/` timed to the voice. |
+| `cupertino` | Quiet phone and desktop look: white system cards (a note, an alert, a chat, notifications, widgets, a dock, a profile grid) that drop in on a spring above the speaker, small white captions, a blurred backdrop; keynote title cards when there is no speaker. |
+| `cybersecurity` | Dark SOC/AppSec look: slate panels with signal green, cyan, amber, and crimson severity accents (IOC card, kill chain, incident timeline, permission diff, secret scan, rate-limit card), Inter and JetBrains Mono type, and high-contrast captions. |
+| `healthcare` | Calm clinical look for medical and science explainers: crisp white cards with semantic status colours (vitals strip, lab result, reference-range meter, care pathway, symptom checklist, medication card, hydration log, appointment summary), Inter and JetBrains Mono type, and high-contrast captions. |
 | `editorial` | Magazine page: colours measured on the footage (daylight paper, aubergine ink, wine, blush), a condensed high-contrast serif with an italic accent word, Didone numerals, small tracked labels, hairline rules and folios; text rises behind a rule, cards glide, soft focus pulls and glides between pictures. Nothing bounces or flashes. |
 | `glass` | Polished frosted glass for fast, professional talking-head edits: milky or smoked glass cards with big rounded corners. Extends `fashion`, so it shares that theme's pieces. |
 | `fashion` | Footage-first and restrained: one white word at a time, letter-by-letter reveals, soft zoom-blur transitions, framed insets. Also the theme for fast edits: operated mock-UI cards, kinetic type, charts read from the project, hard-hitting cuts. |
@@ -694,7 +747,7 @@ names its theme (`"theme": "gta6"`).
 | `grunge` | Soot black with worn white type, orange and lime accents, torn paper, tape, stamps, marker scribbles, stop-motion boil. |
 | `horror` | Near-black slate, bone-white condensed capitals with one rose-red letter, grain, flicker, camcorder and case-file graphics. Mood only. |
 | `lines-of-light` | Thin lines of light on near-black and deep teal haze: every line has a white core with a red and a blue echo; timelines, waveforms and wireframes drawn in light. |
-| `psychedelic` | UV blacklight poster art: AI-painted grounds (space sky with a ringed planet, moonlit mushroom forest, jellyfish, sparkles) animated by code; Poppins Bold lettering with a dark navy body, thin cyan rim and magenta glow; highlighter yellow on the one emphasised word. Extends `fashion`; also ships Borumi compositions. |
+| `psychedelic` | UV blacklight poster art: AI-painted grounds (space sky with a ringed planet, moonlit mushroom forest, mushrooms, sparkles) animated by code; Poppins Bold lettering with a dark navy body, thin cyan rim and magenta glow; highlighter yellow on the one emphasised word. Extends `fashion`; also ships Borumi compositions. |
 | `chalkboard` | A maths classroom blackboard: deep green slate with eraser smudges and chalk dust; fat chalk-marker capitals and Caveat handwriting in white chalk, yellow for emphasis, sky and pink for a second and third thing; printouts taped to the board and marked up in chalk; equations and graphs that draw themselves. Extends `fashion`. |
 
 What each theme contains (overlays live in `panels/` in gta6, `scenes/` in minimal, `hud/` in futuristic, `overlays/` elsewhere; the Library page calls them all Overlays). The 11 Effects (set pieces) are shared by every theme and not counted here. `contentskills_list_themes` gives the live counts per category:
@@ -742,7 +795,16 @@ What each theme contains (overlays live in `panels/` in gta6, `scenes/` in minim
   `giant_city`, `schedule_week`; and seven in real 3D (three.js objects in front of and behind the person, with
   shadows on both; `library/_shared/edit3d.py`, one file each in `library/_shared/edit-fx/3d/`, how to write one in its
   README) — `claw_machine`, `foil_inflate`, `gift_unbox`, `glass_shatter`, `block_castle`, `origami_flock`,
-  `domino_platforms`. Every word on screen is an option in `"props"` (see the catalog), e.g.
+  `domino_platforms`, plus thirteen more in the groups Screens (`inbox_bury`, `voice_wall`, `keys_spell`, `windows_snap`,
+  `focus_lens`, `route_map`, `relay_slab`) and Art (`marble_statue`, `popart_print`, `mosaic_flood`, `woodblock_print`,
+  `oil_portrait`, `stained_glass`); and thirty designed in HTML and SVG (`library/_shared/edit-fx/web/`, one file each, how to write one in
+  its README; the same browser bridge, `edit3d.py`): huge type, charts, cards and panels behind the head and under the face,
+  every piece entering with overshoot, in the groups Type (`myth_marker`, `hot_take_fire`, `unpopular_acid`, `stop_doing_tape`,
+  `secret_redacted`, `hook_bigtype`), List (`steps_numeral`, `checklist_notebook`, `cheat_sheet_chalk`, `toolkit_dock`,
+  `do_dont_cards`, `pros_cons_split`), Data (`proof_glass`, `gauge_dial`, `poll_glass`, `milestone_chrome`, `streak_grid`,
+  `top_3_podium`), Object (`launch_shipping`, `podcast_wave`, `newsletter_airmail`, `live_onair`, `bts_film`, `collab_venn`)
+  and Story (`roadmap_metro`, `routine_sunpath`, `series_part_rail`, `chapter_cinema`, `coming_soon_splitflap`,
+  `notes_app_phone`); 3.4 s each, laid out for a medium shot (the front layer slides under the chin in a closer one). Every word on screen is an option in `"props"` (see the catalog), e.g.
   `{"name": "giant_city", "at": 2, "seconds": 3, "where": "all", "amount": 1, "props": {"word": "EDIT"}}`.
   Ask for them in plain words ("put the city effect at 2 seconds with the word LAUNCH").
 - **Shared by all themes:** the `shared` collection (`contentskills_list_themes` lists it; its categories include

@@ -8,9 +8,12 @@ const name = Type.String({ description: 'Project name.' });
 function jobReport(job: Job, context: ToolContext) {
   const running = job.status === 'queued' || job.status === 'running';
   let next: string;
-  if (running) next = 'Still working. Call contentskills_get_job again in about 20 seconds.';
+  if (running) next = 'Still working. Call contentskills_get_job now: it answers the moment the job ends (or after 25 seconds, then call it again). Do not sleep in between.';
   else if (job.status === 'failed') next = 'It failed. Read "error", fix the storyboard, save it and start the job again.';
+  else if (job.kind === 'draft') next = `The cut is ready to look at: mistakes and silences are out, with one plain picture per sentence. If the user asked for the edit with graphics, plan them now from the scenes in "log", as an editor would: what the viewer sees at each moment (the "talking-head" entry of contentskills_list_templates says what a plan's "scenes" hold). How much goes on screen is what they asked for: minimal puts something only on the moments that need it, nothing said puts something on most scenes, "lots" on nearly every one; a thing they name is shown as that thing (sirens as police lights, charts as a chart). Then start "graphics" with a "spec" of their look ("theme", "accent", "effects" "lots" or "some" for the template's own cuts and transitions), their words as "request", and your "scenes". It takes seconds. If they only asked to see the cut, send them to ${context.webUrl}/projects/${job.project} and stop; start "graphics" when they say the cut is right. To change the cut, start "draft" again with "drop" or "keep" (word numbers are in "log" and draft.json).`;
+  else if (job.kind === 'graphics') next = `The graphics are in. ${context.webUrl}/projects/${job.project} plays the video as it is. Going scene by scene: after scene 1, send the others together the same way ("only" in "spec"). When every scene is in, send the user there and stop: the video is made when they click "Make the video". To change a scene, send it again: the cut is not made again.`;
   else if (job.kind === 'make') next = `The video is made. Send the user to ${context.webUrl}/projects/${job.project} to watch it.`;
+  else if (job.kind === 'thumbnails') next = `The shortlist is ready. Open out/thumbnails/sheet.jpg from "outputs" and look at it: every frame on it has its number and its time, and "log" says why each one is there. Tell the user which numbers you would pick and why, then let them choose: the shortlist is measured (sharp, steady, well lit, a face in frame), the pick is a judgment, and it is theirs. Number N is the file out/thumbnails/NN.jpg (7 is 07.jpg), the frame at the video's full size, with its link in "outputs". They can see the frames at ${context.webUrl}/projects/${job.project} under "Details", "What was made".`;
   else next = 'Done. Look at the outputs before going on.';
   return {
     jobId: job.id,
@@ -22,7 +25,7 @@ function jobReport(job: Job, context: ToolContext) {
     // Links expire after an hour; fetch the job again for fresh ones.
     outputs: job.outputs.map((file) => ({ path: file.path, url: file.url, contentType: file.contentType, bytes: file.bytes })),
     // The log is the answer for a failed job, and for a cut that only lists what it would remove.
-    ...(job.status === 'failed' || job.kind === 'cut' || job.kind === 'pace' || job.kind === 'qa' || job.kind === 'transcribe' || job.kind === 'voice' ? { log: job.log?.slice(-6000) ?? null } : {}),
+    ...(job.status === 'failed' || job.kind === 'cut' || job.kind === 'draft' || job.kind === 'graphics' || job.kind === 'pace' || job.kind === 'qa' || job.kind === 'thumbnails' || job.kind === 'transcribe' || job.kind === 'voice' ? { log: job.log?.slice(-6000) ?? null } : {}),
     next,
   };
 }
@@ -64,7 +67,7 @@ const completeUpload = defineTool({
 const listFiles = defineTool({
   name: 'contentskills_list_files',
   title: 'List a project’s files',
-  description: 'Lists the files in a project: what was uploaded and what jobs have made (stills in out/review/, the video at out/cut.mp4, the quality sheet at out/qa.png), each with a link to read it.',
+  description: 'Lists the files in a project: what was uploaded and what jobs have made (stills in out/review/, the video at out/cut.mp4, the quality sheet at out/qa.png, thumbnail frames in out/thumbnails/), each with a link to read it.',
   input: Type.Object({ name, prefix: Type.Optional(Type.String({ description: 'Only paths starting with this, for example "out/review/".' })) }, { additionalProperties: false }),
   readOnly: true,
   run: async (input, { api }) =>
@@ -83,12 +86,15 @@ const startJob = defineTool({
   description:
     'Starts work on a project and returns at once with a jobId; follow it with contentskills_get_job. Kinds: ' +
     '"stills" draws one picture per shot, to check the look (no approval needed). "sketch" draws the whole storyboard on one sheet (no approval needed). ' +
-    '"make" renders the video; it is refused until the user has approved the storyboard in the web app. ' +
-    '"cut" cleans an uploaded raw take (needs "raw"). "footage" prepares a cut take for a talking-head storyboard and writes a starter storyboard. ' +
+    '"make" renders the video; it is refused until the user has clicked "Make the video" on the project page (after the first video, changes need no new click). ' +
+    '"draft" is the first step for a clip of someone talking: in seconds it takes mistakes and silences out of an uploaded take (needs "raw") and shows the user one plain picture per sentence. Start it as soon as the take is uploaded, before planning anything. ' +
+    '"graphics" is the second step, straight after the draft when the user asked for graphics, otherwise once they say the cut is right: in seconds it makes exactly that cut and builds the storyboard with graphics from a short "spec" (the "talking-head" entry of contentskills_list_templates says what it takes). With "only" in the spec it goes scene by scene while the user watches: [] lays down the cut alone, [3] fills in scene 3 and leaves the rest. ' +
+    '"cut" cleans an uploaded raw take by hand, with every dial (needs "raw"). "footage" prepares a cut take for a talking-head storyboard and writes a starter storyboard. ' +
     'On a finished talking-head video: "patch" re-makes one section after you changed only that section’s storyboard entries (needs "section"), "undo" takes a patch back, "trim" removes stretches (needs "cuts"). ' +
     '"combine" is only the combining step of a make (npm run combine; "partial" / "all"; needs approval). "trial" turns a plain script into a storyboard in a theme (npm run theme-test; create a project named "trial-<theme>" first, then run "voice", "stills" or "make" on it as usual). ' +
     '"example" fills a new, empty project with one of the two worked examples (a video from a script, or a talking-head edit) to open, change and make: where the open-source repo copies examples/<id> into projects/. ' +
     '"transcribe" writes word timings of an uploaded recording (needs "file"; read them in "log" or the output file). "qa" runs the quality check on its own and lists its findings in "log". ' +
+    '"thumbnails", once the video is made, shortlists its best frames for a thumbnail (sharp, steady, well lit, a face in frame; "count" 4 to 24, default 12): a numbered sheet at out/thumbnails/sheet.jpg and each frame at full size as out/thumbnails/01.jpg on. Look at the sheet, say which numbers you would pick and why, and leave the pick to the user (no approval needed). ' +
     '"lean" makes a fast draft of a talking-head video at out/lean/cut.mp4 without touching the real one (no layouts, zooms, effects or shader transitions; no approval needed). "pace" measures a video’s pacing in numbers, to compare a reference with a section of ours (needs "file"). "preview" makes one section as a short clip for a quick look (needs "section"; no approval needed). "frames" draws review stills of a talking-head video. ' +
     '"voice" narrates the script in the user’s usual voice so the preview has sound, or with "recording" cuts their uploaded voiceover to the script. "template" builds the project from a template (needs "template" and "spec"). ' +
     '"clip" captures a public article or post as a source picture (needs "url"). "style" measures an uploaded reel’s pace, grade and palette as the start of a style profile (needs "reel"); read its style.json and sheet, fill in fonts and captions, and save with the style endpoint only if the user wants it. One job per project at a time.',
@@ -96,7 +102,7 @@ const startJob = defineTool({
     {
       name,
       kind: JobKind,
-      raw: Type.Optional(Type.String({ description: 'For "cut": the uploaded take, for example "raw/take.mp4".' })),
+      raw: Type.Optional(Type.String({ description: 'For "draft" and "cut": the uploaded take, for example "raw/take.mp4".' })),
       partial: Type.Optional(Type.Boolean({ description: 'For "combine": --partial, leave out shots with no usable piece yet.' })),
       all: Type.Optional(Type.Boolean({ description: 'For "combine": --all, include every shot.' })),
       theme: Type.Optional(Type.String({ description: 'For "trial": the built-in theme to try. The project must be named "trial-<theme>".' })),
@@ -107,6 +113,7 @@ const startJob = defineTool({
       noCache: Type.Optional(Type.Boolean({ description: 'For "make", "combine" and "patch": true draws every frame again (--no-cache).' })),
       cols: Type.Optional(Type.Integer({ description: 'For "sketch": panels across the sheet (--cols).' })),
       density: Type.Optional(Type.Integer({ description: 'For "clip": device pixels per CSS pixel, 1 to 3 (clip --scale; default 2).' })),
+      count: Type.Optional(Type.Integer({ description: 'For "thumbnails": how many frames to shortlist, 4 to 24 (default 12).' })),
       relevel: Type.Optional(Type.Boolean({ description: 'For "cut": true redoes only the sound of the existing cut (levelling, loudness; optional "lufs"), then run "footage" again.' })),
       gap: Type.Optional(Type.Number({ description: 'For "cut": --gap, the longest pause kept, in seconds (default 0.15).' })),
       padEnd: Type.Optional(Type.Number({ description: 'For "cut": --pad-end in seconds (default 0.22).' })),
@@ -125,6 +132,7 @@ const startJob = defineTool({
       fps: Type.Optional(Type.Integer({ description: 'For "frames" mode "run": frames per second (default 6).' })),
       noCheck: Type.Optional(Type.Boolean({ description: 'For "frames": true skips the preview quality check afterwards.' })),
       noSound: Type.Optional(Type.Boolean({ description: 'For "lean": true leaves the sound out.' })),
+      captions: Type.Optional(Type.Union([Type.Literal('browser'), Type.Literal('ass'), Type.Literal('off')], { description: 'For "lean": how the captions are drawn. "browser" (default) draws them in the page; "ass" burns the storyboard’s caption style in with ffmpeg (quicker; the same font and colours, no motion, and a style built by a helper falls back to plain captions); "off" renders with no captions.' })),
       replaceWords: Type.Optional(Type.Boolean({ description: 'For "transcribe": true makes the transcript the project’s word timings (re-transcribe after a cut).' })),
       preview: Type.Optional(Type.Boolean({ description: 'For "qa": true checks placement, captions and text before the video is made (npm run qa -- --preview).' })),
       qaWarn: Type.Optional(Type.Boolean({ description: 'For "make": true finishes successfully even when the quality check has findings (they are still reported in the log). Use only when the user accepts the findings.' })),
@@ -132,8 +140,8 @@ const startJob = defineTool({
       file: Type.Optional(Type.String({ description: 'For "pace": the video in the project to measure, for example "out/cut.mp4" or an uploaded "assets/reference.mp4". Read the numbers in "log".' })),
       list: Type.Optional(Type.Boolean({ description: 'For "cut": true only prints the numbered transcript with what would be removed, then the sounds no word accounts for and words said twice (read it in "log"), without cutting. Do this first, then cut with "drop", "keep" and "sounds".' })),
       sounds: Type.Optional(Type.String({ description: 'For "cut": stretches of the recording with no word of their own to remove (a cough, a breath, a click), in seconds as the log prints them, for example "12.3-12.9,40.1-40.6".' })),
-      drop: Type.Optional(Type.String({ description: 'For "cut": word numbers from the listed transcript to remove as well, for example "12-15,40".' })),
-      keep: Type.Optional(Type.String({ description: 'For "cut": word numbers to keep although they would be removed.' })),
+      drop: Type.Optional(Type.String({ description: 'For "draft" and "cut": word numbers from the listed transcript to remove as well, for example "12-15,40".' })),
+      keep: Type.Optional(Type.String({ description: 'For "draft" and "cut": word numbers to keep although they would be removed.' })),
       mode: Type.Optional(Type.Union([Type.Literal('scenes'), Type.Literal('strip'), Type.Literal('moments'), Type.Literal('run')], { description: 'For "frames": "run" draws a run of frames between "from" and "to"; "scenes" (the storyboard’s frames: one picture per section with its graphics, quick, no quality check; the project page shows them as a grid), "strip" (the whole video at a glance) or "moments" (with "seconds").' })),
       seconds: Type.Optional(Type.Array(Type.Number(), { description: 'For "frames" with mode "moments": the times to look at.' })),
       section: Type.Optional(Type.String({ description: 'For "patch" and "preview": the section id, or a range in seconds such as "18.2-20.4".' })),
@@ -143,7 +151,7 @@ const startJob = defineTool({
       cuts: Type.Optional(Type.Array(Type.Object({ start: Type.Number(), end: Type.Number() }), { description: 'For "trim": stretches to remove, in seconds on the current video.' })),
       recording: Type.Optional(Type.String({ description: 'For "voice": the uploaded voiceover, for example "voice/take.mp3".' })),
       template: Type.Optional(Type.String({ description: 'For "template": the template id from contentskills_list_templates.' })),
-      spec: Type.Optional(Type.Record(Type.String(), Type.Unknown(), { description: 'For "template": its spec. File paths are relative to the project, for example "assets/01.jpg" (the examples show local paths; do not copy those).' })),
+      spec: Type.Optional(Type.Record(Type.String(), Type.Unknown(), { description: 'For "template" and "graphics": its spec. File paths are relative to the project, for example "assets/01.jpg" (the examples show local paths; do not copy those).' })),
       url: Type.Optional(Type.String({ description: 'For "clip": the public web address of the article or post to capture.' })),
       source: Type.Optional(Type.String({ description: 'For "clip": a short name for the source, for example "nature"; it is saved as sources/<name>.png.' })),
       selector: Type.Optional(Type.String({ description: 'For "clip": CSS selector of the block to capture, if the job reports that it found no headline.' })),
@@ -153,16 +161,20 @@ const startJob = defineTool({
     { additionalProperties: false },
   ),
   readOnly: false,
-  run: async ({ name: project, ...body }, context) => jobReport(unwrap(await context.api.jobs.start({ params: { name: project }, body })), context),
+  run: async ({ name: project, ...body }, context) => {
+    const job = unwrap(await context.api.jobs.start({ params: { name: project }, body }));
+    // A draft takes seconds: answer with the result instead of a job to ask about.
+    return jobReport(job.kind === 'draft' ? unwrap(await context.api.jobs.get({ params: { id: job.id }, query: { wait: 25 } })) : job, context);
+  },
 });
 
 const getJob = defineTool({
   name: 'contentskills_get_job',
   title: 'Check a render job',
-  description: 'Returns how a job is going: its status, what it is doing now, and when it has finished, the files it made with links to view them, or why it failed.',
-  input: Type.Object({ jobId: Type.String({ description: 'The jobId from contentskills_start_job.' }) }, { additionalProperties: false }),
+  description: 'Waits for a job to end, up to 25 seconds, and answers the moment it does; call it again if it is still working. Returns how a job is going: its status, what it is doing now, and when it has finished, the files it made with links to view them, or why it failed.',
+  input: Type.Object({ jobId: Type.String({ description: 'The jobId from contentskills_start_job.' }), wait: Type.Optional(Type.Integer({ minimum: 0, maximum: 25, description: 'Seconds to wait for it to end (default 25). 0 answers at once.' })) }, { additionalProperties: false }),
   readOnly: true,
-  run: async (input, context) => jobReport(unwrap(await context.api.jobs.get({ params: { id: input.jobId } })), context),
+  run: async (input, context) => jobReport(unwrap(await context.api.jobs.get({ params: { id: input.jobId }, query: { wait: input.wait ?? 25 } })), context),
 });
 
 const listTemplates = defineTool({

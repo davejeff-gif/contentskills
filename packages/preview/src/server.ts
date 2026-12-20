@@ -1,10 +1,11 @@
 import { json, type Db } from '@contentskills/db';
 import { mergedSettings } from '@contentskills/engine';
-import { isLocalHost, themeFileEntry, themeFilePath, verifyToken } from '@contentskills/shared';
+import { isAllowedHost, isLocalHost, isLoopbackHost, themeFileEntry, themeFilePath, verifyToken } from '@contentskills/shared';
 import type { ObjectStorage } from '@contentskills/storage';
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
-import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs';
-import { extname, join, normalize, sep } from 'node:path';
+import { createHash } from 'node:crypto';
+import { createReadStream, existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { extname, join, normalize, relative, sep } from 'node:path';
 
 /**
  * The live preview: the open-source draft player, served on an origin of its
@@ -35,6 +36,8 @@ export interface PreviewOptions {
   localFile?: (storageKey: string) => string;
   /** Set on a person's own computer: answer only a request that names this computer, never one sent through another name. */
   localOnly?: boolean;
+  /** Set when a public URL enables remote access: only loopback or configured public hosts are accepted. */
+  remoteAccess?: boolean;
   logLevel?: string;
   isDev?: boolean;
 }
@@ -58,6 +61,48 @@ const TYPES: Record<string, string> = {
   '.ttf': 'font/ttf', '.otf': 'font/otf', '.woff': 'font/woff', '.woff2': 'font/woff2',
 };
 
+/**
+ * What a page here may run: scripts from this origin and a page's own inline scripts (by hash), nothing a link or a
+ * storyboard adds to it. A piece writes text it is given into the page, so a crafted link could otherwise run script
+ * here, where the browser sends the project's cookie. Libraries the pieces use need eval (Lottie, d3) and
+ * WebAssembly: eval runs only what a script of this origin hands it. Pictures, clips, fonts, styles and data a piece
+ * asks for may come from anywhere on the web, as before. The same policy as the pipeline's own page server
+ * (`dashboard/serve.mjs`), plus who may frame the preview.
+ */
+export const pagePolicy = (hashes: string[], frameAncestors: string[]) =>
+  [
+    "default-src 'self'",
+    `script-src 'self' blob: 'unsafe-eval' 'wasm-unsafe-eval'${hashes.map((hash) => ` 'sha256-${hash}'`).join('')}`,
+    "style-src 'self' 'unsafe-inline' https:",
+    "img-src 'self' data: blob: https: http:",
+    "media-src 'self' data: blob: https: http:",
+    "font-src 'self' data: https:",
+    "connect-src 'self' data: blob: https:",
+    "frame-src 'self' https:",
+    "worker-src 'self' blob:",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'none'",
+    // 'self': the storyboard preview page here frames the draft player, also here.
+    `frame-ancestors 'self' ${frameAncestors.join(' ')}`.trim(),
+  ].join('; ');
+
+/** A page's inline <script> blocks, as CSP hashes: the page's own script runs, and nothing added to it does. */
+export const inlineHashes = (html: string) =>
+  [...html.matchAll(/<script\b(?![^>]*\bsrc\s*=)[^>]*>([\s\S]*?)<\/script>/gi)].map((match) => createHash('sha256').update(match[1] ?? '', 'utf8').digest('base64'));
+
+/** The themes the library ships (library/themes/index.json), or failing that the theme folders found when the server starts. */
+function shippedThemes(pipelineDir: string): Set<string> {
+  const themes = join(pipelineDir, 'library/themes');
+  try {
+    const index = JSON.parse(readFileSync(join(themes, 'index.json'), 'utf8')) as unknown;
+    if (Array.isArray(index) && index.every((name) => typeof name === 'string')) return new Set(index as string[]);
+  } catch {
+    // No list: the folders below.
+  }
+  return new Set(existsSync(themes) ? readdirSync(themes, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name) : []);
+}
+
 const cookieOf = (request: FastifyRequest, cookie = COOKIE) =>
   (request.headers.cookie ?? '')
     .split(';')
@@ -79,16 +124,23 @@ export function buildPreviewServer(options: PreviewOptions): FastifyInstance {
   // The player posts JSON without a content type.
   app.addContentTypeParser('*', { parseAs: 'string' }, (_request, body, done) => done(null, body));
 
-  if (options.localOnly) {
+  if (options.remoteAccess) {
+    app.addHook('onRequest', async (request, reply) => {
+      if (!isLoopbackHost(request.headers.host) && !isAllowedHost(request.headers.host)) {
+        return reply.status(403).type('text/plain').send('This ContentSkills address is not allowed.');
+      }
+    });
+  } else if (options.localOnly) {
     app.addHook('onRequest', async (request, reply) => {
       if (isLocalHost(request.headers.host)) return;
       return reply.status(403).type('text/plain').send('This ContentSkills runs on one computer and only answers at its own address there (localhost).');
     });
   }
 
+  const policy = (hashes: string[] = []) => pagePolicy(hashes, options.webOrigins);
   app.addHook('onSend', async (_request, reply) => {
-    // 'self': the storyboard preview page here frames the draft player, also here.
-    reply.header('content-security-policy', `frame-ancestors 'self' ${options.webOrigins.join(' ')}`);
+    // A page sets its own, with the hashes of its inline scripts; anything else gets the policy with none.
+    if (!reply.hasHeader('content-security-policy')) reply.header('content-security-policy', policy());
     reply.header('x-content-type-options', 'nosniff');
     reply.header('referrer-policy', 'no-referrer');
   });
@@ -105,6 +157,20 @@ export function buildPreviewServer(options: PreviewOptions): FastifyInstance {
     return file.startsWith(join(pipelineDir, parts[0]!) + sep) ? file : null;
   }
 
+  // On a public address the static folders are also where a job writes, for as long as it runs, what belongs to the
+  // person: their own theme's folder (any folder the library does not ship) and their own music. Those are not public
+  // files. Judged on the file's path on disk, in lower case, so no spelling of the address reaches them another way.
+  const shipped = options.remoteAccess ? shippedThemes(pipelineDir) : null;
+  const jobsOwn = (file: string): boolean => {
+    if (!shipped) return false;
+    const [root, folder, name, ...rest] = relative(pipelineDir, file).toLowerCase().split(sep);
+    if (root !== 'library') return false;
+    if (folder === 'themes') return rest.length > 0 && !shipped.has(name ?? '');
+    return folder === '_shared' && name === 'music';
+  };
+  /** Whoever holds a cookie this service signed: on one person's install, that person. */
+  const viewerOf = (request: FastifyRequest) => sessionOf(request) ?? verifyToken<Record<string, unknown>>(cookieOf(request, LIBRARY_COOKIE), options.secret);
+
   const parentOf = (themeDir: string): string | null => {
     try {
       const parent = (JSON.parse(readFileSync(join(themeDir, 'theme.json'), 'utf8')) as { extends?: unknown }).extends;
@@ -114,14 +180,17 @@ export function buildPreviewServer(options: PreviewOptions): FastifyInstance {
     }
   };
 
+  /** One of this service's pages, allowed to run its own inline scripts and nothing else. */
+  const page = (reply: FastifyReply, html: string) => reply.type(TYPES['.html']!).header('content-security-policy', policy(inlineHashes(html))).send(html);
+
   function send(reply: FastifyReply, file: string) {
     if (!existsSync(file) || !statSync(file).isFile()) return notFound(reply);
-    return reply
-      .type(TYPES[extname(file).toLowerCase()] ?? 'application/octet-stream')
+    reply
       .header('cache-control', 'public, max-age=300')
       // The open-source library and gallery are public files; the web app reads their indexes.
-      .header('access-control-allow-origin', '*')
-      .send(createReadStream(file));
+      .header('access-control-allow-origin', '*');
+    if (extname(file).toLowerCase() === '.html') return page(reply, readFileSync(file, 'utf8'));
+    return reply.type(TYPES[extname(file).toLowerCase()] ?? 'application/octet-stream').send(createReadStream(file));
   }
 
   /** One of the viewer's own files, from this disk: never kept by the browser, and in parts when a video asks for a part. */
@@ -167,11 +236,11 @@ export function buildPreviewServer(options: PreviewOptions): FastifyInstance {
 
   // Small pages of our own that draw one library item live, for the web app's cards.
   app.get('/embed/caption.html', async (_request, reply) =>
-    reply.type(TYPES['.html']!).header('cache-control', 'public, max-age=300').send(readFileSync(join(options.staticDir ?? join(import.meta.dirname, '../static'), 'caption.html'), 'utf8')),
+    page(reply.header('cache-control', 'public, max-age=300'), readFileSync(join(options.staticDir ?? join(import.meta.dirname, '../static'), 'caption.html'), 'utf8')),
   );
 
   app.get('/embed/storyboard-player.html', async (_request, reply) =>
-    reply.type(TYPES['.html']!).header('cache-control', 'no-store').send(readFileSync(join(options.staticDir ?? join(import.meta.dirname, '../static'), 'storyboard-player.html'), 'utf8')),
+    page(reply.header('cache-control', 'no-store'), readFileSync(join(options.staticDir ?? join(import.meta.dirname, '../static'), 'storyboard-player.html'), 'utf8')),
   );
 
   // A music bed is the user's own (none ship): the storyboard names it, and the preview plays it from their storage.
@@ -181,6 +250,8 @@ export function buildPreviewServer(options: PreviewOptions): FastifyInstance {
     if (!session || !name) return notFound(reply);
     const bed = await db.selectFrom('music_beds').select('storage_key').where('owner_id', '=', session.userId).where('slug', '=', name).where('status', '=', 'ready').executeTakeFirst();
     if (!bed) return notFound(reply);
+    // From this address, like the project's files: the page measures how loud the bed is, and may not read another address over http.
+    if (options.localFile) return sendOwn(request, reply, options.localFile(bed.storage_key));
     return reply.header('cache-control', 'no-store').redirect(await storage.createDownloadUrl(bed.storage_key, 3600));
   });
 
@@ -272,6 +343,11 @@ export function buildPreviewServer(options: PreviewOptions): FastifyInstance {
     if (path.endsWith('/')) path += 'index.html';
     const file = staticFile(path);
     if (!file) return notFound(reply);
+    if (jobsOwn(file)) {
+      if (!viewerOf(request)) return notFound(reply);
+      // Theirs, so never as a public file: no cache between here and them may keep it for the next caller.
+      if (existsSync(file)) return sendOwn(request, reply, file);
+    }
     if (existsSync(file)) return send(reply, file);
 
     const theme = /^\/library\/themes\/([a-z0-9][a-z0-9-]{1,39})\/(.+)$/.exec(path);

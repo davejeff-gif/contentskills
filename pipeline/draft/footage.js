@@ -14,7 +14,7 @@ const el = (tag, attrs = {}, ...children) => { const node = Object.assign(docume
 const box = (node, r) => Object.assign(node.style, {position: 'absolute', left: r.x + 'px', top: r.y + 'px', width: r.width + 'px', height: r.height + 'px'});
 const fill = node => { Object.assign(node.style, {position: 'absolute', inset: '0'}); return node; };
 
-export async function run({project, storyboard, renderMode, embed = false}) {
+export async function run({project, storyboard, renderMode, embed = false, captionsOff = false}) {
   const frame = $('frame'), base = `/projects/${project}/`;
   const get = async file => { const response = await fetch(base + file, {cache: 'no-store'}); return response.ok ? response.json() : null; };
   const words = (await get('words.json'))?.words ?? [], faces = await get('faces.json');
@@ -64,7 +64,9 @@ export async function run({project, storyboard, renderMode, embed = false}) {
       }
     } else if (overlay.region) box(host, overlay.region); else Object.assign(host.style, {position: 'absolute', inset: '0'});
     outer.style.visibility = 'hidden'; parent.append(outer);
-    const props = {...overlay.props, life: overlay.life + (overlay.offset ?? 0), at: overlay.start - (overlay.offset ?? 0), locate, project: stats};
+    // "origin": the video's time at the piece's own 0, so a face-following piece asks locate(origin + t). "at" stays the
+    // piece's own (a delay before it animates), never the overlay's start.
+    const props = {...overlay.props, life: overlay.life + (overlay.offset ?? 0), origin: overlay.start - (overlay.offset ?? 0), locate, project: stats};
     if (overlay.region && !overlay.cutaway) props.clear ??= true;      // a card floating over footage is see-through
     const piece = await loadPiece(host, overlay.piece, props, from, from === themeName ? style : null);      // an accent theme keeps its own look
     for (const child of host.children) Object.assign(child.style, {display: 'block', width: '100%', height: '100%'});
@@ -134,8 +136,10 @@ export async function run({project, storyboard, renderMode, embed = false}) {
     if (capStyle) { await loadThemeFonts(from); await document.fonts.load(`20px "${capStyle.font}"`); const host = fill(el('div')); layer.append(host); set = {...mountCaptions(host, capStyle, timeline.words), host, key}; }
     captionSets.set(key, set); return set;
   };
-  const mainCaptions = storyboard.captions ? await captionsFor(storyboard.captions, themeName) : {seek() {}, host: null};
-  for (const span of spans) span.set = span.style || span.size || span.words || span.theme || span.profile === false ? await captionsFor(span.style ?? storyboard.captions, span.theme ?? themeName, {size: Number(span.size) || 1, words: Number(span.words) || 0, plain: span.profile === false}) : mainCaptions;
+  // captionsOff: the caller draws the captions itself (lean-make's subtitle burn-in), so the page
+  // mounts none — the graphics frames must not carry a second copy of them.
+  const mainCaptions = !captionsOff && storyboard.captions ? await captionsFor(storyboard.captions, themeName) : {seek() {}, host: null};
+  for (const span of spans) span.set = !captionsOff && (span.style || span.size || span.words || span.theme || span.profile === false) ? await captionsFor(span.style ?? storyboard.captions, span.theme ?? themeName, {size: Number(span.size) || 1, words: Number(span.words) || 0, plain: span.profile === false}) : mainCaptions;
   const ramp = (t, a, b, len = .16) => Math.max(0, Math.min(1, (t - a) / len, (b - t) / len));
 
   // Face-aware captions: each phrase takes the first clear spot (bottom of the safe zone, under the chin, above the head, smaller),
@@ -218,6 +222,8 @@ export async function run({project, storyboard, renderMode, embed = false}) {
   window.draft = {duration: timeline.duration, fps: timeline.format.fps, seek, footage: true,
     /** Embed mode: play or pause the clip itself (its sound), while the page drives seek(). */
     play: () => { for (const v of clips()) { v.currentTime = time; v.play().catch(() => {}); } }, pause: () => { for (const v of clips()) v.pause(); },
+    /** Embed mode: how fast the clip plays, and whether it is heard (the copies behind it never are). */
+    rate: speed => { for (const v of clips()) v.playbackRate = speed; }, mute: on => { if (video) video.muted = on; },
     /** Render mode: is anything drawn under the clip at t? Then the combiner takes that layer as a separate picture. */
     hasUnder: t => views.some(({overlay}) => overlay.behind === true && t >= overlay.start && t < overlay.end),
     /** Render mode: is anything drawn behind the person at t? Then the combiner takes that layer as a third picture. */
@@ -236,16 +242,17 @@ export async function run({project, storyboard, renderMode, embed = false}) {
       for (const {overlay, outer, slice} of views) if (overlay.cutaway || /scrim|backdrop/.test(overlay.piece) || (overlay.behind === 'person' && !overlay.region)) for (const node of slice ? [...slice.halves, slice.cutBox] : [outer]) node.style.display = on ? 'none' : '';
     },
     /** What is on screen right now, for pipeline/qa.py: the face (null in a cutaway), the caption (box, words, size, colours),
-     *  whether a cutaway is up or captions are hidden; with `texts`, also the size of the text inside graphics. */
+     *  whether a cutaway is up or captions are hidden; with `texts`, also the size of the text inside graphics, and whether it lies
+     *  behind the person or the clip. */
     layout: texts => {
       const span = spans.find(s => time >= s.start && time < s.end), cap = [...captionSets.values()].find(s => s.host && s.host.style.visibility !== 'hidden' && s.phraseAt?.(time));
       const f = track && !cutawayOn(time) && faceSeen(track, time) ? locate(time) : null;      // no face where the tracker saw none (black under an app screen)
       return {t: time, face: f ? [f.x * width, f.y * height, (f.x + f.w) * width, (f.y + f.h) * height].map(v => Math.round(v)) : null,
         caption: cap ? measureCaption(cap.box, frame, width) : null, cutaway: cutawayOn(time), ...(track && !f && !cutawayOn(time) ? {noFace: true} : {}), hidden: !storyboard.captions || Boolean(span?.hide),
-        ...(texts ? {texts: measureTexts(views.filter(v => v.outer.style.visibility !== 'hidden').map(v => [v.overlay.piece, v.outer]), frame, width)} : {})};
+        ...(texts ? {texts: [false, true].flatMap(behind => measureTexts(views.filter(v => v.outer.style.visibility !== 'hidden' && Boolean(v.overlay.behind) === behind).map(v => [v.overlay.piece, v.outer]), frame, width).map(text => behind ? [...text, true] : text))} : {})};
     },
     /** The words the captions are built from (words.json), for the caption sync check. */
-    words: () => timeline.words.map(w => [w.text, w.start, w.end]), captions: Boolean(storyboard.captions)};
+    words: () => timeline.words.map(w => [w.text, w.start, w.end]), captions: !captionsOff && Boolean(storyboard.captions)};
   window.__ready = true;
   if (renderMode) return;
 

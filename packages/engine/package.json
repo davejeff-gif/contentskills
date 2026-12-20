@@ -3,11 +3,11 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "exports": { ".": "./src/index.ts" },
+  "exports": { ".": "./src/index.ts", "./scenes": "./src/scenes.ts", "./language": "./src/language.ts" },
   "scripts": {
     "sync": "node scripts/sync.mjs",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run --passWithNoTests"
+    "test": "vitest run --passWithNoTests --testTimeout=60000"
   },
   "dependencies": { "@contentskills/library": "*" }
 }

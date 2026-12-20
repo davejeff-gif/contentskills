@@ -21,17 +21,19 @@ export interface PipelineCommand {
 /** Where a theme trial's script is written in the project, one spoken line per shot. */
 export const TRIAL_SCRIPT = 'trial-script.txt';
 
+/** A music clip's subject box, "x,y,w,h" as fractions of the frame: the same pattern as the job input in api-schema. */
+const SUBJECT = /^(0(\.[0-9]{1,4})?|1(\.0{1,4})?)(,(0(\.[0-9]{1,4})?|1(\.0{1,4})?)){3}$/;
+
 /**
  * The jobs that take seconds and little of the machine: pictures of a storyboard, a look at a page, a small change to
  * what is already made. On one computer they have a line of their own, so they never wait behind a video being made.
  */
-/** A music clip's subject box, "x,y,w,h" as fractions of the frame: the same pattern as the job input in api-schema. */
-const SUBJECT = /^(0(\.[0-9]{1,4})?|1(\.0{1,4})?)(,(0(\.[0-9]{1,4})?|1(\.0{1,4})?)){3}$/;
-
-const QUICK_KINDS: ReadonlySet<JobKind> = new Set<JobKind>(['stills', 'sketch', 'frames', 'footage', 'pace', 'undo', 'trim', 'clip', 'example', 'template', 'carousel']);
+const QUICK_KINDS: ReadonlySet<JobKind> = new Set<JobKind>(['stills', 'sketch', 'frames', 'footage', 'pace', 'undo', 'trim', 'clip', 'example', 'template', 'carousel', 'graphics', 'thumbnails']);
+/** The instant first draft touches no run folder at all, so it can run beside anything: it has a line to itself. */
+export const isInstantKind = (kind: JobKind) => kind === 'draft';
 export const isQuickKind = (kind: JobKind) => QUICK_KINDS.has(kind);
 
-export function commandsFor(kind: JobKind, context: { project: string; input: Record<string, unknown>; theme: string | null }): PipelineCommand[] {
+export function commandsFor(kind: JobKind, context: { project: string; input: Record<string, unknown>; theme: string | null; precut?: string }): PipelineCommand[] {
   const { project } = context;
   const inProject = (path: string) => `projects/${project}/${path}`;
   /** `--flag value` for a number that was given; nothing otherwise. */
@@ -51,8 +53,15 @@ export function commandsFor(kind: JobKind, context: { project: string; input: Re
     case 'carousel':
       // Drawn from the brand workspace by carousel.ts, never through a project.
       return [];
+    case 'draft':
+      // Run by draft.ts, beside the other jobs: it needs the take and nothing else of the project.
+      return [];
+    case 'graphics':
+      // One script cuts, builds the storyboard and draws its scenes, side by side: the storyboard page never opens on
+      // empty frames. `precut` is where the draft may already be making this cut (draft.ts); the script takes it over.
+      return [{ label: 'Adding the graphics', script: 'graphics.mjs', args: [project, inProject(SPEC_FILE), ...(context.precut ? ['--precut', context.precut] : [])] }];
     case 'lean':
-      return [{ label: 'Making a quick draft', script: 'lean-make.mjs', args: [project, ...(context.input.scale === 0.5 ? ['--scale', '0.5'] : []), ...flag('--from', context.input.from), ...flag('--to', context.input.to), ...(context.input.noSound === true ? ['--no-sound'] : [])] }];
+      return [{ label: 'Making a quick draft', script: 'lean-make.mjs', args: [project, ...(context.input.scale === 0.5 ? ['--scale', '0.5'] : []), ...flag('--from', context.input.from), ...flag('--to', context.input.to), ...(context.input.noSound === true ? ['--no-sound'] : []), ...(typeof context.input.captions === 'string' && context.input.captions !== 'browser' ? ['--captions', context.input.captions] : [])] }];
     case 'combine':
       return [{ label: 'Combining the video', script: 'combine.mjs', args: [project, '--scale', context.input.scale === 0.5 ? '0.5' : '1', ...(context.input.partial === true ? ['--partial'] : []), ...(context.input.all === true ? ['--all'] : []), ...(context.input.noCache === true ? ['--no-cache'] : [])] }];
     case 'trial':
@@ -63,6 +72,11 @@ export function commandsFor(kind: JobKind, context: { project: string; input: Re
       return [{ label: 'Transcribing', script: 'transcribe.mjs', args: [inProject(String(context.input.file)), inProject(context.input.replaceWords === true ? 'words.json' : `transcript-${String(context.input.file).split('/').pop()!.replace(/\.[^.]+$/, '')}.json`)] }];
     case 'qa':
       return [{ label: context.input.preview === true ? 'Quality check (preview)' : 'Quality check', script: 'qa.mjs', args: [project, ...(context.input.preview === true ? ['--preview'] : [])] }];
+    case 'thumbnails': {
+      // Reads the finished video once at a small size and writes a dozen pictures: seconds, like the other quick kinds.
+      const { count } = context.input;
+      return [{ label: 'Picking thumbnail frames', script: 'thumbnails.mjs', args: [project, ...(Number.isInteger(count) && Number(count) >= 4 && Number(count) <= 24 ? ['--count', String(count)] : [])] }];
+    }
     case 'pace':
       // py.mjs runs a pipeline Python script in the pipeline's own environment.
       return [{ label: 'Measuring the pacing', script: 'py.mjs', args: ['pipeline/pace.py', inProject(String(context.input.file))] }];
@@ -79,6 +93,8 @@ export function commandsFor(kind: JobKind, context: { project: string; input: Re
       ];
     }
     case 'preview':
+      // The scenes are known only once the project is here: run-job.ts names them, a few at a time.
+      if (context.input.effects === true) return [];
       return [{ label: `Previewing section ${String(context.input.section)}`, script: 'make.mjs', args: [project, '--section', String(context.input.section), ...(context.input.scale === 1 ? ['--scale', '1'] : [])] }];
     case 'frames': {
       const { mode = 'scenes', seconds = [] } = context.input as { mode?: string; seconds?: number[] };

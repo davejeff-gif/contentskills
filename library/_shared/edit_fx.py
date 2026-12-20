@@ -6,7 +6,11 @@
   neon_storyboard  the room powers down and lines of light draw a storyboard around her
   title_slice      a big title card behind her is cut in half, then in quarters, and a new line drops in
   giant_city       she towers over a miniature night city; the tower windows spell a word
-  schedule_week    her clips land in a week calendar and nine platform badges get their checks (Blotato)
+  schedule_week    her clips land in a week calendar and thirteen platform badges get their checks (Blotato)
+
+Web ones (edit3d.py with web=True, one file each in edit-fx/web/; the list is NAMESWEB below, how to write one in edit-fx/web/README.md):
+  thirty designed looks: huge type, charts, cards and panels behind her head and under her face, every piece entering with
+  overshoot (myth_marker, roadmap_metro, poll_glass, streak_grid, coming_soon_splitflap, ...)
 
 3D ones (edit3d.py, one file each in edit-fx/3d/: real three.js objects in front of and behind her, with shadows on both):
   claw_machine     the shot becomes a claw machine full of capsules; the claw grabs her head, lifts her, then slips
@@ -16,6 +20,21 @@
   block_castle     wooden toy blocks rain down and stack into a wall; the keystone slams in and the wall flips to words
   origami_flock    a paper sheet folds into a crane, a flock bursts out, one lands on her shoulder
   domino_platforms one "clip" domino tips a ring of dominoes; nine platform tiles slam down and get check pins (Blotato)
+
+More 3D ones, from the "Living Screens" and "Living Art" showcases (same runner):
+  inbox_bury       toy chat bubbles rain down and bury the person to the chin; a gust blows them away, "Done." lands
+  voice_wall       the wall becomes soft blocks rippling like a voice meter; words punch out in relief
+  keys_spell       a chunky keyboard plays itself, the keycaps blast off and spell the line behind the head
+  windows_snap     a messy desktop of windows snaps into a grid that becomes one poster
+  focus_lens       a lens hunts for focus, the iris fires, black-and-white copies of the person fan out
+  route_map        the room becomes a miniature town, a route draws round the person and a pin drops
+  relay_slab       a slab above the head flips comment > DM > post > SCHEDULED while light runs along a cable
+  marble_statue    stone climbs up the person with a burning edge in a sunlit colonnade; gold cracks spread
+  popart_print     a silk-screen print pulled colour by colour by a squeegee, then 2x2 and 3x3 panels
+  mosaic_flood     the shot breaks into thousands of tiles that flip to stone, glass and gold; water floods over it
+  woodblock_print  a carved block is inked by a roller and printed block by block; a seal stamps; leaves blow out
+  oil_portrait     sketch, big then fine oil strokes; the camera pulls back to a gilded frame with a brass plate
+  stained_glass    lead lines close, panes turn to glass, the sun rises behind; glass butterflies fly out
 
 Each effect lives in its own file in edit-fx/ (one class `Effect`, its options in `OPTS`) and uses the drawing helpers of
 element_fx.py. Contract (same as signature.py and element_fx.py): fn(img, progress, amount, frame, seed, props=None) -> img
@@ -121,6 +140,25 @@ class _Later:
 
 
 EDIT = {n: _Later(n) for n in NAMES}
-NAMES3D = ('claw_machine', 'foil_inflate', 'gift_unbox', 'glass_shatter', 'block_castle', 'origami_flock', 'domino_platforms')
+NAMES3D = ('claw_machine', 'foil_inflate', 'gift_unbox', 'glass_shatter', 'block_castle', 'origami_flock', 'domino_platforms',
+            'inbox_bury', 'voice_wall', 'keys_spell', 'windows_snap', 'focus_lens', 'route_map', 'relay_slab',
+            'marble_statue', 'popart_print', 'mosaic_flood', 'woodblock_print', 'oil_portrait', 'stained_glass')
 
 EDIT.update({n: _make3d(n) for n in NAMES3D})
+
+# Web ones (edit3d.py with web=True, one file each in edit-fx/web/, how to write one in its README): designed type, cards and
+# charts in HTML and SVG, behind her head and under her face, every piece entering with overshoot.
+NAMESWEB = ('myth_marker', 'roadmap_metro', 'proof_glass', 'do_dont_cards', 'launch_shipping',
+            'podcast_wave', 'hot_take_fire', 'cheat_sheet_chalk', 'series_part_rail', 'gauge_dial',
+            'chapter_cinema', 'poll_glass', 'unpopular_acid', 'live_onair', 'pros_cons_split',
+            'checklist_notebook', 'newsletter_airmail', 'routine_sunpath', 'stop_doing_tape', 'streak_grid',
+            'top_3_podium', 'toolkit_dock', 'notes_app_phone', 'bts_film', 'secret_redacted',
+            'hook_bigtype', 'steps_numeral', 'coming_soon_splitflap', 'milestone_chrome', 'collab_venn')
+
+
+def _makeweb(name):
+    import edit3d
+    return edit3d.make(name, web=True)
+
+
+EDIT.update({n: _makeweb(n) for n in NAMESWEB})

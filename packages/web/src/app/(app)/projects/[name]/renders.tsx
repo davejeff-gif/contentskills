@@ -34,6 +34,9 @@ const KIND: Record<JobKind, string> = {
   combine: 'Video (combine only)',
   trial: 'Theme trial',
   example: 'Example copied in',
+  draft: 'First draft of the cut',
+  graphics: 'Graphics added',
+  thumbnails: 'Thumbnail frames',
 };
 const took = (job: Job) => {
   if (!job.startedAt || !job.finishedAt) return '';
@@ -142,7 +145,7 @@ export function Renders({ project }: { project: Project }) {
   const queryClient = useQueryClient();
   const jobs = useQuery(jobsQuery(project.name));
   const start = useMutation({
-    mutationFn: (kind: JobKind) => unwrap(api.jobs.start({ params: { name: project.name }, body: { kind } })),
+    mutationFn: (kind: JobKind) => unwrap(api.jobs.start({ params: { name: project.name }, body: kind === 'make' ? { kind, qaWarn: true } : { kind } })),       // the video is kept and shown even when the quality check has findings
     onSuccess: () => queryClient.invalidateQueries({ queryKey: jobKeys.list(project.name) }),
     onError: (error) => notifications.show({ color: 'red', message: error.message }),
     // The first video changes how approval reads ("editing"), so refresh the project when a job is asked for.
@@ -174,7 +177,7 @@ export function Renders({ project }: { project: Project }) {
     </Tooltip>
   );
   // Each kind's latest finished job; older ones were replaced by it.
-  const latest = (['make', 'patch', 'trim', 'undo', 'stills', 'sketch', 'voice', 'template', 'preview', 'frames', 'clip', 'style', 'cut', 'footage'] as const)
+  const latest = (['make', 'thumbnails', 'patch', 'trim', 'undo', 'stills', 'sketch', 'voice', 'template', 'preview', 'frames', 'clip', 'style', 'cut', 'footage'] as const)
     .map((kind) => jobs.data.find((job) => job.kind === kind && !isActive(job)))
     .filter((job): job is Job => Boolean(job));
 
@@ -184,6 +187,8 @@ export function Renders({ project }: { project: Project }) {
         {button('make', project.madeAt ? 'Make the video again' : 'Make the video', why ?? (project.approval.approved ? null : 'Approve the storyboard first'))}
         {project.kind === 'shots' && button('stills', 'Draw the scenes')}
         {button('sketch', 'Draw the storyboard sheet')}
+        {/* Only reads the finished video, so a storyboard with problems does not stand in its way. */}
+        {project.madeAt && button('thumbnails', 'Pick thumbnail frames', active ? 'Something is already being made' : null)}
       </Group>
       {active && <Running job={active} />}
       {latest.length === 0 && !active ? (

@@ -1,5 +1,5 @@
 // Draws the 3D edit effects (page.html) in the headless browser, one frame at a time, for edit3d.py.
-//   node server.mjs <input dir>
+//   node server.mjs <input dir> [page]   (page: under library/, default _shared/edit-fx/3d/page.html; the web effects use ../web/page.html)
 // Reads one JSON request per line on stdin, answers one JSON line on stdout:
 //   {"op":"load","name":"claw_machine","props":{...}}            -> {"ok":true,"duration":3.7}
 //   {"op":"frame","t":1.2,"n":7,"head":{...},"out":"<jpg path>"} -> {"ok":true}  (reads frame.jpg, person.png, plate.jpg, mask.png from <input dir>)
@@ -12,11 +12,13 @@ import {tmpdir} from 'node:os';
 import {join, resolve, extname, sep} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {createInterface} from 'node:readline';
+import {guardBrowser, guardPage} from '../../../../pipeline/net-guard.mjs';
 import {browserBinary} from '../../../../pipeline/tools.mjs';
 
 const HERE = fileURLToPath(new URL('.', import.meta.url)), ROOT = realpathSync(resolve(HERE, '../../..'));      // ROOT = library/
 const INPUT = realpathSync(resolve(process.argv[2] ?? '.'));
-const TYPES = {'.html': 'text/html', '.js': 'text/javascript', '.png': 'image/png', '.jpg': 'image/jpeg', '.ttf': 'font/ttf', '.otf': 'font/otf', '.woff2': 'font/woff2', '.json': 'application/json', '.svg': 'image/svg+xml'};
+const PAGE = ['_shared/edit-fx/3d/page.html', '_shared/edit-fx/web/page.html'].find(p => p === process.argv[3]) ?? '_shared/edit-fx/3d/page.html';
+const TYPES = {'.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.jpg': 'image/jpeg', '.ttf': 'font/ttf', '.otf': 'font/otf', '.woff2': 'font/woff2', '.json': 'application/json', '.svg': 'image/svg+xml'};
 
 // files: /__in/<name> from the input dir, everything else from library/. Only the page this process opens is answered:
 // its requests carry KEY (set on the page below), so another program on this computer cannot read the frames of the
@@ -37,14 +39,14 @@ const server = createServer((req, res) => {
   } catch { res.writeHead(404); res.end(); }
 });
 await new Promise(ok => server.listen(0, '127.0.0.1', ok));
-const port = server.address().port;
+const port = server.address().port, guard = await guardBrowser({ownPort: port});
 
 // the browser: the real GPU when there is one (EDIT3D_GL=swiftshader forces the software renderer, EDIT3D_GL="<flags>" sets the flags)
 const profile = mkdtempSync(join(tmpdir(), 'edit3d-chrome-'));
 const ANGLE = {win32: 'd3d11', darwin: 'metal'}[process.platform] ?? 'vulkan';
 const gl = process.env.EDIT3D_GL === 'swiftshader' ? ['--use-angle=swiftshader', '--enable-unsafe-swiftshader']
   : process.env.EDIT3D_GL ? process.env.EDIT3D_GL.split(' ') : [`--use-angle=${ANGLE}`, '--ignore-gpu-blocklist', '--enable-unsafe-swiftshader'];
-const chrome = spawn(browserBinary(), ['--headless', '--remote-debugging-port=0', '--hide-scrollbars', ...gl, '--no-first-run', '--disable-background-timer-throttling',
+const chrome = spawn(browserBinary(), ['--headless', '--remote-debugging-port=0', '--hide-scrollbars', ...gl, '--no-first-run', ...guard.flags, '--disable-background-timer-throttling',
   '--disable-renderer-backgrounding', `--user-data-dir=${profile}`, 'about:blank'], {stdio: ['ignore', 'ignore', 'pipe']});
 const quit = () => { try { chrome.kill(); } catch {} server.close(); setTimeout(() => { try { rmSync(profile, {recursive: true, force: true}); } catch {} process.exit(0); }, 300); };
 // however this process ends (an error nothing caught, a signal), the browser goes with it: left alone it keeps drawing
@@ -57,13 +59,14 @@ const wsUrl = await new Promise((ok, bad) => {
   chrome.on('exit', () => bad(Error('Chrome exited before it was ready:\n' + log)));
   setTimeout(() => bad(Error('Chrome did not start within 20s')), 20000);
 });
-const socket = new WebSocket(wsUrl), pending = new Map(), errors = [];
+const socket = new WebSocket(wsUrl), pending = new Map(), errors = [], listeners = [];
 let nextId = 0;
 await new Promise((ok, bad) => { socket.onopen = ok; socket.onerror = () => bad(Error('Could not connect to Chrome')); });
 socket.onmessage = event => {
   const m = JSON.parse(event.data), w = pending.get(m.id);
   if (m.method === 'Runtime.exceptionThrown') { const d = m.params.exceptionDetails; errors.push(d.exception?.description ?? d.text); }
   if (m.method === 'Runtime.consoleAPICalled' && m.params.type === 'error') errors.push(m.params.args.map(a => a.value ?? a.description).join(' '));
+  if (m.method) for (const listener of listeners) listener(m);
   if (!w) return;
   pending.delete(m.id); m.error ? w.bad(Error(m.error.message)) : w.ok(m.result);
 };
@@ -80,9 +83,11 @@ await page('Emulation.setDeviceMetricsOverride', {width: 1080, height: 1920, dev
 await page('Runtime.enable');
 await page('Network.enable');
 await page('Network.setExtraHTTPHeaders', {headers: {'x-edit3d': KEY}});
+// A scene's props may name addresses: the page reaches this server and the internet, never this computer or its network.
+await guardPage(page, listener => listeners.push(listener), {allow: [`http://127.0.0.1:${port}`]});
 let loaded = null;
 const open = async () => {
-  await page('Page.navigate', {url: `http://127.0.0.1:${port}/_shared/edit-fx/3d/page.html`});
+  await page('Page.navigate', {url: `http://127.0.0.1:${port}/${PAGE}`});
   for (let i = 0; !(await evaluate('!!(window.edit3d && document.readyState === "complete")').catch(() => false)); i++) {
     if (i > 150) throw Error('The 3D page did not load within 30s' + (errors.length ? ': ' + errors[0] : ''));
     await new Promise(r => setTimeout(r, 200));

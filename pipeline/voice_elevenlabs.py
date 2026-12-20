@@ -9,7 +9,7 @@ Storyboard: "voice": {"provider": "elevenlabs", "voice": "<voice id>", "speed": 
 "speed" is applied afterwards with ffmpeg atempo (pitch kept), so any speed works; word timings are scaled to match.
 Key: ELEVENLABS_API_KEY in the environment, or in .env.local at the repository root (ELEVENLABS_API_KEY=...). It is never printed.
 """
-import base64, json, os, subprocess, sys, tempfile, urllib.error, urllib.request
+import base64, json, os, re, subprocess, sys, tempfile, urllib.error, urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -68,6 +68,9 @@ def main():
     speed = float(s['speed'])
     shots, paid = {}, 0
     for shot in storyboard['shots']:
+        # A shot id becomes a file name here: the same rule as the check (pipeline/timeline.js), so it cannot name a path.
+        if not re.fullmatch(r'[a-z0-9-]+', str(shot.get('id') or '')):
+            sys.exit(f"Shot {str(shot.get('id'))[:40]!r} needs an \"id\" made of lowercase letters, digits and dashes. Run the check on the storyboard first.")
         text = (shot.get('narration') or '').strip()
         if not text: continue
         raw = out / f"{shot['id']}.raw.json"
@@ -75,7 +78,7 @@ def main():
         if not (same_voice and old and old.get('text') == text):
             body = {'text': text, 'model_id': s['model'],
                     'voice_settings': {'stability': s['stability'], 'similarity_boost': s['similarity'], 'style': s['style'], 'use_speaker_boost': True}}
-            r = call(f"/text-to-speech/{s['voice']}/with-timestamps?output_format=mp3_44100_192", body)
+            r = call(f"/text-to-speech/{s['voice']}/with-timestamps?output_format=mp3_44100_128", body)
             old = {'text': text, 'audio': r['audio_base64'], 'words': words_from_alignment(r.get('alignment') or r['normalized_alignment'])}
             raw.write_text(json.dumps(old)); paid += len(text)
         # speed up (pitch kept), trim leading/trailing silence lightly, write wav

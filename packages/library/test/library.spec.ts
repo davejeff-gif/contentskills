@@ -1,4 +1,5 @@
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
@@ -17,7 +18,7 @@ const theme = (changes: Partial<CustomTheme> = {}): CustomTheme => ({
 describe('built-in catalog', () => {
   it('carries every theme of the library, each look with pieces to use, and the empty starter', () => {
     const themes = catalog.all().filter((collection) => collection.kind === 'theme');
-    expect(themes).toHaveLength(20);
+    expect(themes).toHaveLength(23);
     // Blank is the empty theme a from-scratch theme starts as: no scenes of its own, by design.
     expect(catalog.get('blank')?.categories.find((category) => category.id === 'scenes')?.items).toHaveLength(0);
     for (const collection of themes.filter((theme) => theme.slug !== 'blank')) {
@@ -28,7 +29,7 @@ describe('built-in catalog', () => {
     expect(catalog.get('shared')?.categories.find((c) => c.id === 'sfx')?.items).toHaveLength(29);
     expect(catalog.get('ui/claude')?.kind).toBe('kit');
     // Only some themes read their palette from theme.json; the catalog says which.
-    expect(themes.filter((collection) => collection.recolorable).map((collection) => collection.slug).sort()).toEqual(['blank', 'collage', 'editorial', 'newsprint', 'phosphor', 'psychedelic', 'tech']);
+    expect(themes.filter((collection) => collection.recolorable).map((collection) => collection.slug).sort()).toEqual(['blank', 'collage', 'cupertino', 'cybersecurity', 'editorial', 'healthcare', 'newsprint', 'phosphor', 'psychedelic', 'tech']);
   });
 
   it('has no two items with the same id in one category', () => {
@@ -37,6 +38,41 @@ describe('built-in catalog', () => {
         const ids = category.items.map((item) => item.id);
         expect(new Set(ids).size, `${collection.slug}/${category.id}`).toBe(ids.length);
       }
+    }
+  });
+});
+
+describe('theme folders', () => {
+  const library = fileURLToPath(new URL('../../../library/themes', import.meta.url));
+  const unusable = async (dir: string): Promise<string[]> =>
+    (await import(new URL('../../../pipeline/theme-pieces.mjs', import.meta.url).href)).unusablePieces(dir);
+
+  it('holds no piece a storyboard cannot use, in any theme', async () => {
+    const themes = JSON.parse(readFileSync(join(library, 'index.json'), 'utf8')) as string[];
+    expect(themes.length).toBeGreaterThan(20);
+    for (const name of themes) expect(await unusable(join(library, name)), name).toEqual([]);
+  });
+
+  it('says which piece is dead and what to add, and leaves helpers, retired pieces and a parent\'s pieces alone', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'themes-'));
+    const write = (file: string, content: object | string = '') => {
+      mkdirSync(join(dir, file, '..'), { recursive: true });
+      writeFileSync(join(dir, file), typeof content === 'string' ? content : JSON.stringify(content));
+    };
+    try {
+      write('parent/theme.json', {});
+      write('parent/text/pieces/title.js');
+      write('child/theme.json', { extends: 'parent' });
+      write('child/text/catalog.json', { items: [{ id: 'title', piece: 'text/title' }, { id: 'gone', piece: 'text/gone' }] });
+      for (const name of ['good', 'old', 'no-piece', 'not-listed', '_helper']) write(`child/overlays/pieces/${name}.js`);
+      write('child/overlays/catalog.json', { items: [{ id: 'good', piece: 'overlays/good' }, { id: 'no-piece', file: 'pieces/no-piece.js' }], retired: [{ id: 'old', piece: 'overlays/old' }] });
+      expect(await unusable(join(dir, 'child'))).toEqual([
+        'overlays/catalog.json: "no-piece" has no "piece", so no storyboard can use it; add "piece": "overlays/no-piece"',
+        'overlays/pieces/not-listed.js is not in overlays/catalog.json, so no storyboard can use it; add an entry with "piece": "overlays/not-listed"',
+        'text/catalog.json: "gone" names the piece "text/gone", but there is no text/pieces/gone.js',
+      ]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 });
@@ -54,6 +90,48 @@ describe('skills', () => {
       expect(field('description').length, `${id}: description length`).toBeGreaterThan(0);
       expect(field('description').length, `${id}: description length`).toBeLessThanOrEqual(1024);
     }
+  });
+
+  // An automate walkthrough does nothing itself: it sends the agent to other playbooks, step by step. One that was
+  // renamed or is not served would leave a beginner stranded in the middle of a step.
+  it('sends an agent only to playbooks that are served, from each automate walkthrough', () => {
+    const dir = fileURLToPath(new URL('../../../skills', import.meta.url));
+    const served = new Set(builtinCatalog.skills.map((skill) => skill.id));
+    const walkthroughs = readdirSync(dir).filter((id) => id.startsWith('automate-')).sort();
+    expect(walkthroughs).toEqual(['automate-facebook', 'automate-instagram', 'automate-linkedin', 'automate-twitter', 'automate-youtube']);
+    for (const id of walkthroughs) {
+      expect(served.has(id), `${id} is served`).toBe(true);
+      const text = readFileSync(join(dir, id, 'SKILL.md'), 'utf8');
+      // The steps table: | step | what the user gets | the playbook |
+      const playbooks = [...text.matchAll(/^\| \d \|[^|]*\|([^|]*)\|$/gm)].flatMap((row) => [...row[1]!.matchAll(/`([a-z-]+)`/g)].map((name) => name[1]!));
+      expect(playbooks.length, `${id}: playbooks in its steps table`).toBeGreaterThanOrEqual(4);
+      for (const playbook of playbooks) expect(served.has(playbook), `${id} names ${playbook}`).toBe(true);
+      // The other walkthroughs it offers when the user asks for another platform.
+      for (const other of text.match(/automate-[a-z]+/g) ?? []) expect(walkthroughs, `${id} names ${other}`).toContain(other);
+    }
+  });
+
+  // A look is a theme. What is particular to it lives in the theme's RULES.md, which the service returns with the
+  // theme. A playbook named after a theme would keep a second copy of its rules, colours and piece list, and go stale.
+  it('serves no playbook named after a theme', () => {
+    const themes = new Set(catalog.all().filter((collection) => collection.kind === 'theme').map((collection) => collection.slug));
+    expect(builtinCatalog.skills.map((skill) => skill.id).filter((id) => themes.has(id))).toEqual([]);
+  });
+
+  // A theme's rules send the agent on to the playbooks that hold the method. One that was renamed or removed would
+  // leave it looking for a playbook that is not there.
+  it('names only playbooks that are served, in each theme\'s rules', () => {
+    const served = new Set(builtinCatalog.skills.map((skill) => skill.id));
+    let named = 0;
+    for (const collection of catalog.all().filter((entry) => entry.kind === 'theme' && entry.rules)) {
+      for (const mention of collection.rules!.matchAll(/(?:playbooks?|skills?) ((?:`[a-z-]+`(?:,? and |, )?)+)|`([a-z-]+)` (?:playbook|skill)\b/g)) {
+        for (const id of [...(mention[1] ?? '').matchAll(/`([a-z-]+)`/g)].map((name) => name[1]!).concat(mention[2] ?? [])) {
+          named += 1;
+          expect(served.has(id), `${collection.slug}: its rules name the playbook ${id}`).toBe(true);
+        }
+      }
+    }
+    expect(named).toBeGreaterThan(0);
   });
 });
 

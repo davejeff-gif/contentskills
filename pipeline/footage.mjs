@@ -14,7 +14,7 @@ import {themePath} from '../library/_shared/themes.js';
 import {root} from './check.mjs';
 import {effectsPython} from './tools.mjs';
 import {DEFAULT_THEME} from './timeline.js';
-import {transcribe} from './cut.mjs';
+import {projectLanguage, transcribe} from './cut.mjs';
 
 const SUBJECT_SAMPLE_STEP = .5;      // seconds between the entries of a fixed subject track
 
@@ -61,13 +61,17 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) try {
   if (!uncut && resolve(video) !== clean) throw Error(`Cut the raw take first:\n  npm run cut ${project} ${video}\nthen: npm run footage ${project} projects/${project}/edit/clean.mp4 projects/${project}/edit/words.json\n(Only for a clip that is already edited or too short to cut: add --uncut.)`);
   const dir = join(root, 'projects', project); mkdirSync(dir, {recursive: true});
   const run = (command, args, what) => { if (spawnSync(command, args, {stdio: 'inherit'}).status !== 0) throw Error(what + ' failed.'); };
-  // Fill a 9:16 frame: scale up to cover, crop the overflow.
-  run('ffmpeg', ['-v', 'error', '-y', '-i', resolve(video), '-vf', 'scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,fps=30', '-c:v', 'libx264', '-crf', '17', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '160k', '-movflags', '+faststart', join(dir, 'footage.mp4')], 'Preparing the footage');
+  // Fill a 9:16 frame: scale up to cover, crop the overflow. A Mac's video chip does it about four times as fast, and at
+  // this quality its picture measures the same as libx264's at crf 17; where the chip cannot, libx264 does it as everywhere else.
+  const fill = encoder => ['-v', 'error', '-y', '-i', resolve(video), '-vf', 'scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,fps=30', ...encoder, '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '160k', '-movflags', '+faststart', join(dir, 'footage.mp4')];
+  const onChip = process.platform === 'darwin' && spawnSync('ffmpeg', fill(['-c:v', 'h264_videotoolbox', '-q:v', '75']), {stdio: 'ignore'}).status === 0;
+  if (!onChip) run('ffmpeg', fill(['-c:v', 'libx264', '-crf', '17']), 'Preparing the footage');
   if (music) writeFileSync(join(dir, 'faces.json'), JSON.stringify(subjectTrack(subject, durationOf(join(dir, 'footage.mp4')))));
   else run(effectsPython(), [join(root, 'pipeline/faces.py'), join(dir, 'footage.mp4'), join(dir, 'faces.json'), join(root, 'library/models/yunet/face_detection_yunet_2026may.onnx')], 'Face detection');
+  const language = projectLanguage(project);
   if (music) writeFileSync(join(dir, 'words.json'), JSON.stringify({words: []}) + '\n');      // nothing is said: no captions
   else if (words) copyFileSync(resolve(words), join(dir, 'words.json'));
-  else transcribe(join(dir, 'footage.mp4'), join(dir, 'words.json'));      // locally, with faster-whisper
+  else transcribe(join(dir, 'footage.mp4'), join(dir, 'words.json'), {language});      // locally, with faster-whisper
   const faces = JSON.parse(readFileSync(join(dir, 'faces.json'), 'utf8')), file = join(dir, 'storyboard.json');
   // How bright is the picture where the captions sit (a white top, a pale wall)? White letters with no box of their own
   // need a contrast of 3:1, which fails once the background's relative luminance passes 0.3. Measured twice a second on

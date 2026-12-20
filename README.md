@@ -91,7 +91,8 @@ npm start
 
 ## How to use it
 
-1. Ask your agent for a video: "make a 30-second video about …", or give it a clip of yourself talking.
+1. Say `make a video` or `edit a video`. Your agent asks what it is about, and whether you have seen a video you love the
+   look of: drop it in, or a screenshot of it, and yours gets the same style. Nothing in mind? Say `you pick`.
 2. It writes a storyboard and sends you a link. Watch the live preview, leave notes on anything you want changed.
 3. Press **Approve and make the video**. Only you can; your agent cannot approve for you.
 4. Watch the video on the same page, leave notes, and your agent re-makes just the parts you asked about.
@@ -109,7 +110,7 @@ Give your agent a file's path, or drag the video into the chat, when a prompt ne
 | Pick a whole look | `make it in the gta6 theme` |
 | Plan a week of posts and carousels | `plan my week` or `create a carousel style from these screenshots` |
 | Open the web app | `open my studio` |
-| Post to social media | `post this video to Instagram and TikTok` (through [Blotato](https://www.blotato.com)) |
+| Post to social media | `post this video to Instagram and TikTok` (through [Blotato](https://www.blotato.com/?utm_source=contentskills&utm_medium=readme&utm_campaign=contentskills&utm_content=readme)) |
 
 > [!IMPORTANT]
 > **Your videos live in the web app: http://localhost:3000**
@@ -144,6 +145,9 @@ The full guide, with more prompts, is [docs/GUIDE.md](docs/GUIDE.md). The storyb
 | <img src="docs/readme/themes/collage.jpg" width="110" alt="collage"> | `collage` | Hand-made magazine collage: ransom-note letters on torn paper tiles, tape, hand-drawn arrows and circles, cream, kraft and ink with tomato, sun, sky and pink. Snappy overshoot on a stepped 12 fps clock. 44 text pieces, 20 overlays, 12 charts, 4 paper 3D scenes, 12 lottie marks, 10 transitions and 15 picture effects (incl. text behind the head). |
 | <img src="docs/readme/themes/newsprint.jpg" width="110" alt="newsprint"> | `newsprint` | Paper look, faceless or on footage: warm paper with grain, one signal red, a mono header strip and a grotesk headline with a red italic-serif key word, springy white cards (phones, receipts, calendars, polls), rubber stamps and red marker circles. 19 text pieces, 34 overlays, 14 transitions and 26 picture effects. |
 | <img src="docs/readme/themes/phosphor.jpg" width="110" alt="phosphor"> | `phosphor` | Night terminal look, faceless or on footage: near-black ground with a dot grid and scanlines, one acid-lime accent, typed headlines with a block cursor, outline line art, mono readouts, flicker-in and CRT exits. 19 text pieces, 34 overlays, 14 transitions and 26 picture effects. |
+| <img src="docs/readme/themes/cupertino.jpg" width="110" alt="cupertino"> | `cupertino` | Quiet phone and desktop look: white system cards (notes, alerts, chats, notifications, widgets, a dock, a profile grid) on springs above the speaker, small white captions, a blurred backdrop; keynote title cards when there is no speaker. |
+| <img src="docs/readme/themes/cybersecurity.jpg" width="110" alt="cybersecurity"> | `cybersecurity` | Dark SOC/AppSec look: slate panels with signal green, cyan, amber, and crimson severity accents (IOC card, kill chain, incident timeline, permission diff, secret scan, rate-limit card), Inter and JetBrains Mono type, high-contrast captions. |
+| <img src="docs/readme/themes/healthcare.jpg" width="110" alt="healthcare"> | `healthcare` | Calm clinical look for medical and science explainers: crisp white cards with teal/blue/emerald/coral status colours (vitals strip, lab result, reference-range meter, care pathway, hydration log, appointment summary), Inter and JetBrains Mono type, high-contrast captions. |
 | <img src="docs/readme/themes/minimal.jpg" width="110" alt="minimal"> | `minimal` | Quiet product-launch explainer: one object centred on a near-black canvas, one line of text. |
 | <img src="docs/readme/themes/gta6.jpg" width="110" alt="gta6"> | `gta6` | Comic-panel coastal sunset: angled panels, pink-to-orange skies, inked outlines. |
 | <img src="docs/readme/themes/editorial.jpg" width="110" alt="editorial"> | `editorial` (default) | Merlot and cream talking-head reel look: loud grotesk stacks, one huge serif word behind the head, an italic payoff with a single gold word, tight merlot caption boxes. |
@@ -198,6 +202,7 @@ agent ("make me a theme from minimal with my colours and the Sora font").
 | <img src="docs/readme/effects/app-strike.jpg" width="110" alt="app-strike"> | `app-strike` | Editing-app tiles pop in and get red crosses. |
 | <img src="docs/readme/effects/screen-scroll.jpg" width="110" alt="screen-scroll"> | `screen-scroll` | A browser window scrolls down a tall screenshot with a cursor, like a screen recording. |
 | <img src="docs/readme/effects/proof-deck.jpg" width="110" alt="proof-deck"> | `proof-deck` | Stills from the finished edit are dealt like tilted cards behind you. |
+| <img src="docs/readme/effects/edit-looks.jpg" width="110" alt="edit looks"> | `myth_marker`, `poll_glass` and 28 more | Thirty designed edit effects: a huge word behind your head and a card, chart or panel under your face (a myth slashed, a poll, a streak grid, a split-flap countdown, a podcast player, a chalk cheat sheet), every piece entering with overshoot. Ask for one by name with `/make-video`, like the other edit effects ("put the poll look at 4 seconds"). |
 | <img src="docs/readme/effects/backdrop.jpg" width="110" alt="backdrop"> | `backdrop` | An accent-colour background with soft top-light and a drifting grid. |
 
 **Everything else**
@@ -213,7 +218,8 @@ agent ("make me a theme from minimal with my colours and the Sora font").
 | **Sounds** | 29 sound effects, all synthesized |
 | **Pipeline** | Cut, find your face, plan, render, check. Local voice and transcription, so the default path costs nothing. |
 | **Your style** | Your colours, fonts and captions, remembered for every next video. |
-| **Writing and posting** | content-coach, brand-brief, post-writer, post-grader, viral-hooks, repurpose, post-scheduler, personal-brand-os |
+| **Automate a platform** | automate-instagram, automate-youtube, automate-linkedin, automate-facebook, automate-twitter: say "automate my Instagram" and be walked through it step by step |
+| **Writing and posting** | content-coach, brand-brief, post-writer, post-grader, viral-hooks, repurpose, post-scheduler, personal-brand-os, seo-agent |
 
 Browse it all playing live on the **Library** page of the web app. The **Gallery** page shows finished videos.
 
@@ -243,10 +249,28 @@ npm run dev
 You do not create a Supabase project or fill in any keys for this. Setup starts a Supabase of your own in Docker and
 writes the `.env` file itself; `npm run dev` starts Redis. Then open `http://localhost:3000` and create an account.
 
+**Protected remote access.** The default `npm start` mode is unchanged: services bind to loopback, local MCP has no
+sign-in, and the generated local identity is used only on this computer. To expose that install through an authenticated
+reverse proxy, set the four `*_PUBLIC_URL` origins and optionally `CONTENTSKILLS_ALLOWED_HOSTS` (hostname entries only;
+non-loopback public URL hosts are included automatically). The launcher then keeps service-to-service calls on loopback,
+requires a valid bearer on public API/MCP requests, keeps signed preview/storage links separate, and never puts the local
+bearer in the remote web bundle. The web app uses a token entered at `/access` in tab-scoped `sessionStorage`; it is
+sent only as an `Authorization` header and is never placed in a cookie or URL. That token is the person's `userToken` in
+`.data/local.json`; the agent token in `.data/mcp.json` is refused there. Connect an agent to a protected remote install
+with an API key made on the settings page
+(`claude mcp add --transport http contentskills <MCP_PUBLIC_URL>/mcp --header "Authorization: Bearer <API key>"`). Do not expose the local mode without an
+authenticated proxy. The launcher refuses a plain-http address for every name but this computer's own (`localhost`,
+`127.0.0.1`, `[::1]`, names under `.localhost`), a home network or a tailnet included, because `/access` sends the
+install's token there; `CONTENTSKILLS_ALLOW_INSECURE_HTTP=true` is the explicit opt-in for when another layer already
+encrypts the traffic. `PREVIEW_PUBLIC_URL` must also be a different origin from `WEB_PUBLIC_URL`: the preview runs the video's own
+JavaScript, and one origin would let it read the bearer the web app holds. API CORS allows both loopback web origins and the configured
+public web origin; the remote bearer is still required, so opening the local web URL does not bypass authentication. See [env.example](env.example) and the
+security contract in [docs/DEPLOYING.md](docs/DEPLOYING.md#3-addresses-and-remote-access).
+
 **Put it in production.** You bring a Supabase project, a Redis, and somewhere to run four small Node services (the
 web app, the API, the server agents connect to and the live preview) and the render workers, which come as a Docker
-image. [docs/DEPLOYING.md](docs/DEPLOYING.md) is the step-by-step: the database, sign-in for people and for their
-agents, every setting, the worker's sandbox, and how to check it all works.
+image. [docs/DEPLOYING.md](docs/DEPLOYING.md) is the step-by-step: the database, sign-in, protected remote access,
+every setting, the worker's sandbox, and how to check it all works.
 
 **Ship it under your own name.** The code is MIT-licensed. The web app's name, colours and fonts, what agents are told
 the product is, the themes every user gets and the playbooks are a few files each:

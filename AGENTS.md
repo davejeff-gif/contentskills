@@ -2,6 +2,36 @@
 
 This file is for every coding agent. `CLAUDE.md` only imports it, so there is one source.
 
+**Asked to edit a video ("edit this video: take.mov", a clip of someone talking)?** Your first action is the tool
+`contentskills_edit_clip` (from code: `tools.mcp__contentskills__contentskills_edit_clip({...})`), with `file` exactly
+as the user gave it (it finds the file itself), `accent` (`#RRGGBB`) for a colour they name, `effects: "lots"` or
+`"some"` when they ask for effects, `theme` for a look, and what they asked for, word for word, as `request`. Nothing
+before it: do not look the tool up, search for the file, check the app, read a skill or playbook, or start a log. It
+cuts the take, times every step and returns the transcript scene by scene: then do what its `next` says (read it, plan
+what the viewer sees at each moment, as much as they asked for, and fill in the scenes with
+`contentskills_add_graphics`: scene 1 first, then the others together). The project page opens the video editor, which plays
+the cut from the start and shows each scene as it arrives: go straight on, and look nothing up in between. When every scene
+is in, wait for the user's notes with `contentskills_watch_notes` while the effects are drawn, then send the link and stop.
+The video is made when the user clicks "Make the video" there; only they can. The rest of this file is not needed for that.
+The one exception: they also gave a video, picture or link whose look they love. That one is never the clip to edit. Study it
+first (playbook `make-video`, "A brand new user"), then make the call above with its look in the fields.
+
+**Asked only to "make a video" or "edit a video", by someone new?** They may have no idea what you need, so help them
+start. Call `contentskills_get_settings`: for someone brand new its `next` holds your first reply, which is this. Then stop:
+
+> Happy to! Two quick things:
+>
+> 1. **What is your video about?** One line is enough, like "3 ways to save money on groceries". Or, if you filmed yourself talking, drop that video in here and I will edit it.
+> 2. **Have you seen a video you love the look of?** You can skip this one. Drop it in here, or a screenshot of it. I will study how it was made and give yours the same style. It makes the first try much better.
+>
+> Not sure? Say "you pick" and I will choose for you.
+
+For "edit a video", 1 is: "**Which video?** Drop it in here, or tell me its file name." If they already said what it is about,
+ask only 2. Say it in their language, once, and add no other question. A clip they have already given is never held up by it.
+**No `contentskills_…` tools?** ContentSkills is not running yet. Do not send them away to set it up: if `.pipeline/.tools`
+exists, start it (Part 1, steps 4 and 5); if not, do Part 1 for them, and give them this reply first, so that they can answer
+while it downloads.
+
 It has two parts, for two different jobs:
 
 - **Part 1, "Set me up"**: the user cloned this repository and wants it running. They may be a beginner. Do it for them.
@@ -50,8 +80,10 @@ It runs on their own computer, in one window: no Docker, no account, nothing to 
    a role or skip this step. If they give values, change those fields in `settings.me`, then pass `me`, `audio`,
    `captions` and `voice` from `settings` as `own` to `contentskills_update_settings`, so their other preferences are
    kept. Leave `style` out: it is not a setting, and the save is refused with it.
-7. **Tell the user**: "It is ready. Open http://localhost:3000 to see your videos. Ask me for a video whenever you
-   like: 'make a 30-second video about …', or give me a clip of you talking."
+7. **Tell the user**: "It is ready. Your videos will show up at http://localhost:3000. Let's make your first one! Tell me
+   what it is about, or drop in a video of you talking. And if you have seen a video you love the look of, drop that in
+   too, or a screenshot of it: I will study how it was made and give yours the same style." If they have already told
+   you, go straight on to their video.
 
 **"Open my studio" / "open my dashboard"**: if `http://localhost:3000` does not answer, run `npm start` in the
 background again, then give them the address. Their videos, uploads and settings are kept in `.data/` between runs.
@@ -103,7 +135,8 @@ version of what they decide. A change to how a video looks or is checked is made
    `npm run engine:sync`; `packages/library/src/catalog.gen.json` is built from `library/` by `npm run library:build`;
    `.pipeline/` is the run folder, filled from this repository by `npm run pipeline:sync`. Change the source, then
    re-run the command.
-2. **Never let anything but the user approve a storyboard.** Approval is the user's sign-off, given in the web app.
+2. **Never let anything but the user approve a storyboard.** Approval is the user's sign-off, given in the web app: the
+   click on "Make the video".
    Routes that need the person are declared `auth: 'session'`; an API key or an OAuth client is refused. Do not add
    an approve tool to the MCP server, and do not move a human-only route to `auth: 'user'`.
 3. **Never put user-written text into code.** Storyboards, piece source, shaders, specs and notes are data. They are
@@ -260,7 +293,7 @@ Then `npm test`: the fixture tests say what moved. A new pipeline command is a n
 | `packages/api/src/services/` | `project` (check, approval, revisions), `job` (preconditions per kind), `file` (uploads), `mark` (review notes), `library` + `theme-store` + `theme-file` (themes, fonts, pieces, shaders), `settings`, `secret`, `music` (the user's own music beds), `brand` (the Personal Brand OS workspace: weeks, posts, slides, styles), `api-key`, `user` |
 | `packages/api/src/lib/` | `route.ts` (registers a spec), `errors.ts`, `public-url.ts` (what a worker may open) |
 | `packages/mcp-server/src/` | `server.ts` (HTTP, OAuth metadata), `mcp.ts` (tools, prompts, the instructions every client gets), `tools/` |
-| `packages/worker-render/src/` | `run-job.ts` (a job's life), `workspace.ts` (storage ↔ scratch folder, custom themes), `commands.ts` (kind → pipeline script), `run-command.ts` (the child process), `carousel.ts` (a carousel's slides, from the brand workspace) |
+| `packages/worker-render/src/` | `run-job.ts` (a job's life), `workspace.ts` (storage ↔ scratch folder, custom themes), `commands.ts` (kind → pipeline script), `run-command.ts` (the child process), `carousel.ts` (a carousel's slides, from the brand workspace), `analytics.ts` (counts first videos in the operator's own PostHog; off unless `POSTHOG_KEY` is set, and never in `npm start`) |
 | `packages/preview/src/server.ts`, `static/` | The draft player on its own origin: public static files, per-project cookie; `static/caption.html` draws one caption style live for the library's cards; `static/storyboard-player.html` is the storyboard page's live picture with the full sound mix, driven by the web app with messages |
 | `library/` | The library everyone gets: `themes/<name>/` (base themes: `theme.json`, `kit.js`, `RULES.md`, pieces by category, effects, transitions, fonts, captions), `ui/` (kits), `_shared/` (pieces, effects, sounds, engines every theme uses), `models/` |
 | `pipeline/` | The scripts that make a video (`make.mjs`, `check.mjs`, `stills.mjs`, `patch.mjs`, `check-theme.mjs`, `theme-test.mjs` …) and its draft player (`draft/`). `dashboard/` is the small local server those scripts start to draw pages; it is not a screen of this product |
@@ -269,9 +302,9 @@ Then `npm test`: the fixture tests say what moved. A new pipeline command is a n
 | `packages/library/` | `scripts/build-catalog.mjs`, `src/custom-theme.ts` (validate and resolve a user's theme) |
 | `packages/db/` | `schema.ts` (Kysely types), `client.ts`, `testing.ts` (in-process Postgres with the migrations) |
 | `packages/worker-render/seccomp/`, `chrome-wrapper.sh`, `src/egress-proxy.ts` | The worker's hardening: the seccomp profile that lets Chrome keep its sandbox, and the proxy that keeps pages off private networks |
-| `packages/local/` | `npm start`: the whole service in one process on the user's own computer. The same API, MCP server, preview and worker, with the database (PGlite in `.data/`), file storage (a folder) and queue (in memory) swapped in, and no accounts |
-| `scripts/` | `setup.mjs` (one-time setup; `--stack` for the hosted stack), `dev.mjs` (start everything against Supabase and Redis), `smoke.mjs` (end-to-end check, of whichever is running), `pipeline-sync.mjs` (this repository → `.pipeline/`), `theme.mjs` (`theme:new`, `theme:export`, `theme:check`, `theme:test`) |
-| `packages/storage/`, `queue/`, `shared/` | The object-storage port, BullMQ helpers, token verification and env reading |
+| `packages/local/` | `npm start`: the whole service in one process on the user's own computer. The same API, MCP server, preview and worker, with the database (PGlite in `.data/`), file storage (a folder) and queue (in memory) swapped in, and no accounts. `agent.ts`: with `CONTENTSKILLS_AGENT` set (`claude`, or any ACP agent's command), the web app hands review notes straight to that agent over ACP instead of copying them. Claude Code's ACP adapter is not one of the workspace's packages: `npm run setup -- --agent` installs it into `agent-adapter/` from that folder's own lock file, so only people who turn the agent on download it. Its sessions get an MCP server of their own that offers only the tools in `agent-tools.ts` (a new MCP tool goes in one of its two lists, or the test fails; `contentskills_start_job` is limited there to the job kinds a note needs, with no web address); Claude Code's own tools and settings are switched off, while another agent's own tools are limited only by its permission prompts, judged by the names it gives its tools. `agent.ts` is loaded only when `CONTENTSKILLS_AGENT` is set. `config.ts` reads its addresses and decides whether it is reached from other computers (then every request needs a token, `docs/DEPLOYING.md` step 3); `identity.ts` is its two tokens; `web.ts` is how the web app is started (built, never the development server, on a public address) |
+| `scripts/` | `setup.mjs` (one-time setup; `--stack` for the hosted stack, `--agent` for Claude Code's ACP adapter), `dev.mjs` (start everything against Supabase and Redis), `smoke.mjs` (end-to-end check, of whichever is running), `pipeline-sync.mjs` (this repository → `.pipeline/`), `theme.mjs` (`theme:new`, `theme:export`, `theme:check`, `theme:test`) |
+| `packages/storage/`, `queue/`, `shared/` | The object-storage port, BullMQ helpers, token verification and env reading; in `shared`, `local-access.ts` is which names a local install answers to and `wrong-token-limit.ts` the limit on wrong tokens |
 | `packages/web/src/app/` | `(app)/` signed-in pages (`projects`, `library`, `studio`, `gallery`, `settings`), `login`, `oauth/consent`, `theme.ts`, `globals.css` |
 | `supabase/migrations/` | The schema, in order. One change per file, with a comment saying why |
 

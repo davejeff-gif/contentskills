@@ -9,7 +9,9 @@ import type { ReactNode } from 'react';
 import { meQuery } from '@/lib/queries/me';
 import { ago, videoState } from '@/lib/video-state';
 import { projectsQuery } from '@/lib/queries/projects';
+import { blotatoLink } from '@/lib/blotato-link';
 import { env } from '@/lib/env';
+import { clearRemoteAccessToken } from '@/lib/api';
 import { authClient } from '@/lib/supabase/browser';
 import { useReviewFocus } from '@/lib/review-focus';
 
@@ -21,6 +23,16 @@ const LINKS = [
   { href: '/gallery', label: 'Gallery', icon: 'M4 6.5A1.5 1.5 0 0 1 5.5 5h13A1.5 1.5 0 0 1 20 6.5v11a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 17.5zM4 15l4.5-4.5 4 4 2.5-2.5 5 5M15 9h.01' },
   { href: '/settings', label: 'Connect and settings', icon: 'M5 7h9M18 7h1M5 17h1M10 17h9M16 5v4M8 15v4' },
 ];
+
+const BLOTATO = blotatoLink({ signUpUrl: env.signUpUrl, ownInstall: env.localMode || env.remoteAccess });
+
+function NavIcon({ path, size = 18 }: { path: string; size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden style={{ flex: 'none', opacity: 0.75 }}>
+      <path d={path} />
+    </svg>
+  );
+}
 
 export function SidebarIcon() {
   return (
@@ -47,6 +59,14 @@ export function Shell({ children }: { children: ReactNode }) {
   const projects = useQuery({ ...projectsQuery, refetchInterval: 8000 });
 
   async function signOut() {
+    if (env.remoteAccess) {
+      // Remote mode has no account service: the unlock token lives only in this tab.
+      clearRemoteAccessToken();
+      queryClient.clear();
+      router.replace('/access');
+      router.refresh();
+      return;
+    }
     await authClient().auth.signOut();
     queryClient.clear();
     router.replace('/login');
@@ -97,13 +117,27 @@ export function Shell({ children }: { children: ReactNode }) {
           {LINKS.map((link) => (
             <Link key={link.href} href={link.href} data-active={(link.href === '/' ? pathname === '/' || pathname.startsWith('/projects') : pathname.startsWith(link.href)) || undefined} onClick={close}>
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}>
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden style={{ flex: 'none', opacity: 0.75 }}>
-                  <path d={link.icon} />
-                </svg>
+                <NavIcon path={link.icon} />
                 {link.label}
               </span>
             </Link>
           ))}
+          <a href={BLOTATO.href} target="_blank" rel="noopener" onClick={close}>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}>
+              <NavIcon path="M20 4L10.5 13.5M20 4l-6 16-3.5-6.5L4 10z" />
+              {BLOTATO.label}
+            </span>
+            <NavIcon path="M8 16L16 8M9 8h7v7" size={14} />
+          </a>
+          {env.oldVideoCreatorUrl && (
+            <a href={env.oldVideoCreatorUrl} target="_blank" rel="noopener" onClick={close}>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}>
+                <NavIcon path="M4 12a8 8 0 1 0 2.3-5.6L4 8.5M4 4v4.5h4.5M12 8v4l3 2" />
+                Old Video Creator
+              </span>
+              <NavIcon path="M8 16L16 8M9 8h7v7" size={14} />
+            </a>
+          )}
         </nav>
         </AppShell.Section>
 

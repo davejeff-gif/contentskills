@@ -153,10 +153,11 @@ Then make it its own. `docs/BUILDING-A-THEME.md` is the guide; the short version
 | `*/clips/`, `make_previews.py` | The preview clips the Library page shows, and the script that draws them |
 
 ```sh
-npm run theme:check -- my-theme                 # what a base theme must have (kit, rules, piece counts, previews)
+npm run theme:check -- my-theme                 # what a base theme must have (kit, rules, pieces a storyboard can use, previews)
 npm run theme:test -- my-theme --stills         # a trial video from a five-line script: look at its frames
 npm run library:build && npm test               # the catalog, and the fixture tests
 npm start                                       # see it on the Library page and make a real video in it
+npm run dashboard                               # the library's own pages on :4600: the piece stage, the galleries, the draft player
 ```
 
 Open a pull request with the folder. Videos and audio go through Git LFS (`.gitattributes`). Everything in a theme
